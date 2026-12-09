@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,51 +12,296 @@ import (
 	"testing"
 )
 
-func TestCLICheckScrubPreview(t *testing.T) {
-	var out, errBuf bytes.Buffer
-	code := run([]string{"check", "../../testdata/stripe_proration_broken.json"}, strings.NewReader(""), &out, &errBuf)
-	if code != 2 {
-		t.Fatalf("expected exit 2 on broken fixture, got %d (out=%s err=%s)", code, out.String(), errBuf.String())
+const validInvoiceJSON = `{
+	"id": "in_valid_cli",
+	"number": "INV-CLI-1",
+	"currency": "eur",
+	"created": 1775001600,
+	"period_end": 1777593600,
+	"paid": true,
+	"subtotal": 10000,
+	"tax": 1900,
+	"total": 11900,
+	"customer": "cus_valid_cli",
+	"customer_name": "Kunde GmbH",
+	"customer_email": "ap@kunde.de",
+	"customer_address": {"line1": "Main 1", "city": "Berlin", "postal_code": "10115", "country": "DE"},
+	"metadata": {"zh_buyer_ref": "04011000-1234512345-06"},
+	"lines": {"data": [{"id": "il_1", "amount": 10000, "quantity": 1}]},
+	"seller_profile": {
+		"legal_name": "Seller GmbH",
+		"seller_contact_name": "Max",
+		"seller_phone": "+49 30 12345",
+		"seller_email": "billing@seller.de"
 	}
-	if !strings.Contains(out.String(), "BG-26") || !strings.Contains(out.String(), "BR-DE-15") {
-		t.Fatalf("expected BG-26 and BR-DE-15 diagnostics, got:\n%s", out.String())
+}`
+
+func TestRunDispatchAndUsage(t *testing.T) {
+	var out, errBuf bytes.Buffer
+	if code := run(nil, strings.NewReader(""), &out, &errBuf); code != 1 || !strings.Contains(errBuf.String(), "Usage:") {
+		t.Fatalf("expected exit 1 with usage on empty args, got %d (%s)", code, errBuf.String())
+	}
+
+	for _, arg := range []string{"version", "--version", "-v"} {
+		out.Reset()
+		errBuf.Reset()
+		if code := run([]string{arg}, strings.NewReader(""), &out, &errBuf); code != 0 || !strings.Contains(out.String(), "zughook-link") {
+			t.Fatalf("version flag %q failed: code=%d out=%s", arg, code, out.String())
+		}
+	}
+
+	for _, arg := range []string{"help", "-h", "--help"} {
+		out.Reset()
+		errBuf.Reset()
+		if code := run([]string{arg}, strings.NewReader(""), &out, &errBuf); code != 0 || !strings.Contains(out.String(), "Usage:") {
+			t.Fatalf("help flag %q failed: code=%d out=%s", arg, code, out.String())
+		}
 	}
 
 	out.Reset()
 	errBuf.Reset()
-	tmpDir := t.TempDir()
-	scrubPath := filepath.Join(tmpDir, "scrubbed.json")
-	code = run([]string{"scrub", "../../testdata/stripe_proration_broken.json", "-o", scrubPath}, strings.NewReader(""), &out, &errBuf)
-	if code != 0 {
-		t.Fatalf("scrub failed (%d): %s", code, errBuf.String())
+	if code := run([]string{"nope"}, strings.NewReader(""), &out, &errBuf); code != 1 || !strings.Contains(errBuf.String(), "unknown subcommand") {
+		t.Fatalf("expected unknown subcommand error, got %d (%s)", code, errBuf.String())
 	}
-	rawScrubbed, err := os.ReadFile(scrubPath)
-	if err != nil {
-		t.Fatal(err)
+}
+
+func TestCmdCheckVariants(t *testing.T) {
+	var out, errBuf bytes.Buffer
+
+	// Bad flag & missing positional arg.
+	if code := run([]string{"check", "--bad-flag"}, strings.NewReader(""), &out, &errBuf); code != 1 {
+		t.Fatalf("expected exit 1 on bad flag, got %d", code)
 	}
-	if strings.Contains(string(rawScrubbed), "Nordwerk Logistics AG") {
-		t.Fatalf("PII leaked in scrubbed file")
+	if code := run([]string{"check"}, strings.NewReader(""), &out, &errBuf); code != 1 {
+		t.Fatalf("expected exit 1 on missing arg, got %d", code)
+	}
+	if code := run([]string{"check", "/nonexistent/invoice.json"}, strings.NewReader(""), &out, &errBuf); code != 1 {
+		t.Fatalf("expected exit 1 on missing file, got %d", code)
+	}
+	if code := run([]string{"check", "-"}, strings.NewReader("{bad"), &out, &errBuf); code != 1 {
+		t.Fatalf("expected exit 1 on invalid stdin JSON, got %d", code)
 	}
 
+	// Ready invoice via stdin.
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"check", "-"}, strings.NewReader(validInvoiceJSON), &out, &errBuf); code != 0 {
+		t.Fatalf("expected exit 0 on ready invoice, got %d (%s)", code, errBuf.String())
+	}
+	if !strings.Contains(out.String(), "READY") || !strings.Contains(out.String(), "BT-10 BuyerRef") {
+		t.Fatalf("unexpected stdout: %s", out.String())
+	}
+
+	// Broken fixture with --json flag after file path.
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"check", "../../testdata/stripe_proration_broken.json", "--json"}, strings.NewReader(""), &out, &errBuf); code != 2 {
+		t.Fatalf("expected exit 2 on broken fixture, got %d", code)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(out.Bytes(), &parsed); err != nil {
+		t.Fatalf("expected valid JSON report, got %v (%s)", err, out.String())
+	}
+
+	// Live in_... without STRIPE_API_KEY.
+	t.Setenv("STRIPE_API_KEY", "")
+	if code := run([]string{"check", "in_missing_key"}, strings.NewReader(""), &out, &errBuf); code != 1 {
+		t.Fatalf("expected exit 1 when STRIPE_API_KEY is unset, got %d", code)
+	}
+
+	// Live in_... with STRIPE_API_KEY and mock Stripe server.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		b64 := base64.StdEncoding.EncodeToString([]byte("%PDF-1.7 SANDBOX"))
-		_, _ = w.Write([]byte(`{"profile":"zugferd-2.5","filename":"out.pdf","content_type":"application/pdf","document_b64":"` + b64 + `","watermarked":true,"kosit_status":"ACCEPT","kosit_acceptable":true,"kosit_report_html":"<html>ACCEPT</html>","duration_ms":38}`))
+		if strings.Contains(r.URL.Path, "in_err") {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte("not found"))
+			return
+		}
+		_, _ = w.Write([]byte(validInvoiceJSON))
 	}))
 	defer srv.Close()
 
+	t.Setenv("STRIPE_API_KEY", "sk_test_cli")
 	out.Reset()
 	errBuf.Reset()
-	code = run([]string{"preview", "../../testdata/stripe_br_co_15_drift.json", "--scrub", "--api-url", srv.URL, "-o", tmpDir}, strings.NewReader(""), &out, &errBuf)
-	if code != 0 {
-		t.Fatalf("preview failed (%d): out=%s err=%s", code, out.String(), errBuf.String())
+	if code := run([]string{"check", "in_valid_cli", "--stripe-api-url", srv.URL}, strings.NewReader(""), &out, &errBuf); code != 0 {
+		t.Fatalf("expected exit 0 fetching live invoice, got %d (%s)", code, errBuf.String())
 	}
-	if !strings.Contains(out.String(), "https://zughook.dev/start") {
-		t.Fatalf("expected upsell hook in stdout, got: %s", out.String())
+	if code := run([]string{"check", "in_err", "--stripe-api-url", srv.URL}, strings.NewReader(""), &out, &errBuf); code != 1 {
+		t.Fatalf("expected exit 1 on Stripe fetch error, got %d", code)
+	}
+}
+
+func TestCmdScrubVariants(t *testing.T) {
+	var out, errBuf bytes.Buffer
+
+	if code := run([]string{"scrub", "--bad-flag"}, strings.NewReader(""), &out, &errBuf); code != 1 {
+		t.Fatalf("expected exit 1 on bad flag, got %d", code)
+	}
+	if code := run([]string{"scrub"}, strings.NewReader(""), &out, &errBuf); code != 1 {
+		t.Fatalf("expected exit 1 on missing arg, got %d", code)
+	}
+	if code := run([]string{"scrub", "/nonexistent/inv.json"}, strings.NewReader(""), &out, &errBuf); code != 1 {
+		t.Fatalf("expected exit 1 on missing file, got %d", code)
+	}
+	if code := run([]string{"scrub", "-"}, strings.NewReader("{bad"), &out, &errBuf); code != 1 {
+		t.Fatalf("expected exit 1 on invalid json, got %d", code)
+	}
+
+	// Stdout via stdin.
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"scrub", "-"}, strings.NewReader(validInvoiceJSON), &out, &errBuf); code != 0 {
+		t.Fatalf("scrub stdin failed: %d (%s)", code, errBuf.String())
+	}
+	if strings.Contains(out.String(), "Kunde GmbH") {
+		t.Fatalf("expected PII redacted on stdout")
+	}
+
+	// File output via -o and unwritable directory failure.
+	tmpDir := t.TempDir()
+	scrubPath := filepath.Join(tmpDir, "scrubbed.json")
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"scrub", "../../testdata/stripe_proration_broken.json", "-o", scrubPath}, strings.NewReader(""), &out, &errBuf); code != 0 {
+		t.Fatalf("scrub -o failed (%d): %s", code, errBuf.String())
+	}
+	rawScrubbed, err := os.ReadFile(scrubPath)
+	if err != nil || strings.Contains(string(rawScrubbed), "Nordwerk Logistics AG") {
+		t.Fatalf("scrubbed file invalid: err=%v", err)
+	}
+	if code := run([]string{"scrub", "-", "-o", filepath.Join(tmpDir, "missing_dir", "out.json")}, strings.NewReader(validInvoiceJSON), &out, &errBuf); code != 1 {
+		t.Fatalf("expected exit 1 writing into nonexistent directory, got %d", code)
+	}
+}
+
+func TestCmdTagVariants(t *testing.T) {
+	var out, errBuf bytes.Buffer
+
+	if code := run([]string{"tag", "--bad"}, strings.NewReader(""), &out, &errBuf); code != 1 {
+		t.Fatalf("expected exit 1 on bad flag, got %d", code)
+	}
+	if code := run([]string{"tag", "--customer", "cus_1"}, strings.NewReader(""), &out, &errBuf); code != 1 {
+		t.Fatalf("expected exit 1 on missing buyer-ref/vat-id, got %d", code)
+	}
+	if code := run([]string{"tag", "--customer", "cus_1", "--buyer-ref", "04011000-1234512345-99"}, strings.NewReader(""), &out, &errBuf); code != 2 {
+		t.Fatalf("expected exit 2 on invalid Leitweg-ID checksum, got %d", code)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "cus_fail") {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"message":"invalid customer"}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"id":"cus_123"}`))
+	}))
+	defer srv.Close()
+
+	t.Setenv("STRIPE_API_KEY", "sk_test_tag")
+	out.Reset()
+	errBuf.Reset()
+	code := run([]string{
+		"tag",
+		"--customer", "cus_123",
+		"--buyer-ref", "04011000-1234512345-06",
+		"--vat-id", "DE123456789",
+		"--stripe-api-url", srv.URL,
+	}, strings.NewReader(""), &out, &errBuf)
+	if code != 0 || !strings.Contains(out.String(), "Tagged Stripe customer cus_123") {
+		t.Fatalf("expected exit 0 on valid tag, got %d (out=%s err=%s)", code, out.String(), errBuf.String())
+	}
+
+	if code := run([]string{
+		"tag",
+		"--customer", "cus_fail",
+		"--buyer-ref", "PO-100",
+		"--stripe-api-url", srv.URL,
+	}, strings.NewReader(""), &out, &errBuf); code != 1 {
+		t.Fatalf("expected exit 1 on Stripe API error, got %d", code)
+	}
+}
+
+func TestCmdPreviewVariants(t *testing.T) {
+	var out, errBuf bytes.Buffer
+
+	if code := run([]string{"preview", "--bad"}, strings.NewReader(""), &out, &errBuf); code != 1 {
+		t.Fatalf("expected exit 1 on bad flag, got %d", code)
+	}
+	if code := run([]string{"preview"}, strings.NewReader(""), &out, &errBuf); code != 1 {
+		t.Fatalf("expected exit 1 on missing arg, got %d", code)
+	}
+	if code := run([]string{"preview", "/nonexistent.json"}, strings.NewReader(""), &out, &errBuf); code != 1 {
+		t.Fatalf("expected exit 1 on missing file, got %d", code)
+	}
+	if code := run([]string{"preview", "-", "--scrub"}, strings.NewReader("{bad"), &out, &errBuf); code != 1 {
+		t.Fatalf("expected exit 1 on bad json with --scrub, got %d", code)
+	}
+
+	mode := "pdf"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch mode {
+		case "err":
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte("boom"))
+		case "badb64":
+			_, _ = w.Write([]byte(`{"profile":"zugferd-2.5","filename":"out.pdf","content_type":"application/pdf","document_b64":"!!!","kosit_status":"ACCEPT","kosit_acceptable":true}`))
+		case "xml":
+			b64 := base64.StdEncoding.EncodeToString([]byte("<Invoice/>"))
+			_, _ = w.Write([]byte(`{"profile":"xrechnung-3.0","filename":"xrechnung.xml","content_type":"application/xml","document_b64":"` + b64 + `","kosit_status":"ACCEPT","kosit_acceptable":true,"kosit_report_html":"<html>ok</html>","duration_ms":21}`))
+		case "reject":
+			b64 := base64.StdEncoding.EncodeToString([]byte("<Invoice/>"))
+			_, _ = w.Write([]byte(`{"profile":"xrechnung-3.0","filename":"xrechnung.xml","content_type":"application/xml","document_b64":"` + b64 + `","kosit_status":"REJECT","kosit_acceptable":false,"kosit_report_html":"<html>fail</html>","duration_ms":19}`))
+		default:
+			b64 := base64.StdEncoding.EncodeToString([]byte("%PDF-1.7 SANDBOX"))
+			_, _ = w.Write([]byte(`{"profile":"zugferd-2.5","filename":"out.pdf","content_type":"application/pdf","document_b64":"` + b64 + `","watermarked":true,"kosit_status":"ACCEPT","kosit_acceptable":true,"kosit_report_html":"<html>ACCEPT</html>","duration_ms":38}`))
+		}
+	}))
+	defer srv.Close()
+
+	// Sandbox PDF mode with upsell line.
+	tmpDir := t.TempDir()
+	out.Reset()
+	errBuf.Reset()
+	code := run([]string{"preview", "../../testdata/stripe_br_co_15_drift.json", "--scrub", "--api-url", srv.URL, "-o", tmpDir}, strings.NewReader(""), &out, &errBuf)
+	if code != 0 || !strings.Contains(out.String(), "https://zughook.dev/start") {
+		t.Fatalf("preview PDF failed (%d): out=%s err=%s", code, out.String(), errBuf.String())
 	}
 	if _, err := os.Stat(filepath.Join(tmpDir, "out.pdf")); err != nil {
 		t.Fatalf("expected out.pdf: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(tmpDir, "kosit-report.html")); err != nil {
 		t.Fatalf("expected kosit-report.html: %v", err)
+	}
+
+	// Authenticated XML mode (no upsell line) via stdin + --api-key.
+	mode = "xml"
+	xmlDir := t.TempDir()
+	out.Reset()
+	errBuf.Reset()
+	code = run([]string{"preview", "-", "--profile=xrechnung-3.0", "--api-key", "zh_live_abc", "--api-url", srv.URL, "-o", xmlDir}, strings.NewReader(validInvoiceJSON), &out, &errBuf)
+	if code != 0 {
+		t.Fatalf("preview XML failed (%d): %s", code, errBuf.String())
+	}
+	if strings.Contains(out.String(), "https://zughook.dev/start") {
+		t.Fatalf("did not expect upsell hook when --api-key is set")
+	}
+	if _, err := os.Stat(filepath.Join(xmlDir, "out.xml")); err != nil {
+		t.Fatalf("expected out.xml: %v", err)
+	}
+
+	// KoSIT REJECT exits 2.
+	mode = "reject"
+	if code := run([]string{"preview", "-", "--api-key", "zh_live_abc", "--api-url", srv.URL, "-o", t.TempDir()}, strings.NewReader(validInvoiceJSON), &out, &errBuf); code != 2 {
+		t.Fatalf("expected exit 2 on KoSIT REJECT, got %d", code)
+	}
+
+	// API error & invalid base64.
+	mode = "err"
+	if code := run([]string{"preview", "-", "--api-url", srv.URL}, strings.NewReader(validInvoiceJSON), &out, &errBuf); code != 1 {
+		t.Fatalf("expected exit 1 on API error, got %d", code)
+	}
+	mode = "badb64"
+	if code := run([]string{"preview", "-", "--api-url", srv.URL}, strings.NewReader(validInvoiceJSON), &out, &errBuf); code != 1 {
+		t.Fatalf("expected exit 1 on bad base64, got %d", code)
 	}
 }

@@ -77,6 +77,7 @@ func cmdCheck(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("check", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	jsonOut := fs.Bool("json", false, "output JSON report")
+	stripeAPIURL := fs.String("stripe-api-url", "", "Override Stripe API base URL")
 	if err := fs.Parse(reorderFlags(args)); err != nil {
 		return 1
 	}
@@ -94,9 +95,13 @@ func cmdCheck(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "error: STRIPE_API_KEY must be set in env when checking a live Stripe invoice ID (in_...)")
 			return 1
 		}
+		sc := stripeapi.NewClient(apiKey)
+		if *stripeAPIURL != "" {
+			sc.BaseURL = *stripeAPIURL
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		raw, err = stripeapi.NewClient(apiKey).FetchInvoice(ctx, target)
+		raw, err = sc.FetchInvoice(ctx, target)
 	} else {
 		raw, err = readInput(target, stdin)
 	}

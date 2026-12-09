@@ -47,3 +47,62 @@ func TestFetchAndTagCustomer(t *testing.T) {
 		t.Fatalf("unexpected form body: %s", gotBody)
 	}
 }
+
+func TestClientDefaultsAndErrorBranches(t *testing.T) {
+	zero := &Client{APIKey: "sk_x"}
+	if zero.base() != DefaultBaseURL {
+		t.Errorf("expected default base %s, got %s", DefaultBaseURL, zero.base())
+	}
+	if zero.httpClient() == nil {
+		t.Errorf("expected non-nil default httpClient")
+	}
+
+	noKey := NewClient("")
+	if _, err := noKey.FetchInvoice(context.Background(), "in_1"); err == nil {
+		t.Errorf("expected error when APIKey empty for FetchInvoice")
+	}
+	if err := noKey.TagCustomer(context.Background(), "cus_1", "PO-1", ""); err == nil {
+		t.Errorf("expected error when APIKey empty for TagCustomer")
+	}
+
+	c := NewClient("sk_test")
+	if err := c.TagCustomer(context.Background(), "bad_id", "PO-1", ""); err == nil {
+		t.Errorf("expected error for non-cus_ customer ID")
+	}
+	if err := c.TagCustomer(context.Background(), "cus_1", " ", " "); err == nil {
+		t.Errorf("expected error when both buyerRef and vatID empty")
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/invoices/in_404":
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte("invoice missing"))
+		case "/customers/cus_jsonerr":
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"message":"No such customer: cus_jsonerr"}}`))
+		case "/customers/cus_rawerr":
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte("upstream exploded"))
+		}
+	}))
+	c.BaseURL = srv.URL
+
+	if _, err := c.FetchInvoice(context.Background(), "in_404"); err == nil || !strings.Contains(err.Error(), "stripe api 404") {
+		t.Errorf("expected 404 error, got %v", err)
+	}
+	if err := c.TagCustomer(context.Background(), "cus_jsonerr", "PO-1", ""); err == nil || !strings.Contains(err.Error(), "No such customer") {
+		t.Errorf("expected parsed Stripe error message, got %v", err)
+	}
+	if err := c.TagCustomer(context.Background(), "cus_rawerr", "", "DE123456789"); err == nil || !strings.Contains(err.Error(), "upstream exploded") {
+		t.Errorf("expected raw body error, got %v", err)
+	}
+
+	srv.Close()
+	if _, err := c.FetchInvoice(context.Background(), "in_net"); err == nil {
+		t.Errorf("expected network error on closed server")
+	}
+	if err := c.TagCustomer(context.Background(), "cus_net", "PO-1", ""); err == nil {
+		t.Errorf("expected network error on closed server")
+	}
+}

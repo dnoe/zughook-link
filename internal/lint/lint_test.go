@@ -1,15 +1,84 @@
 package lint
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"testing"
 )
 
+func i64(v int64) *int64 { return &v }
+
+func makeLeitweg(grob, fein string) string {
+	rem := mod97Alnum(grob + fein + "00")
+	check := 98 - rem
+	return fmt.Sprintf("%s-%s-%02d", grob, fein, check)
+}
+
+func cleanInvoice() *StripeInvoice {
+	return &StripeInvoice{
+		ID:          "in_clean_1",
+		Number:      "INV-2026-001",
+		Currency:    "eur",
+		Created:     1775001600,
+		PeriodEnd:   1777593600,
+		Paid:        true,
+		Subtotal:    10000,
+		Tax:         i64(1900),
+		Total:       11900,
+		CustomerRaw: []byte(`"cus_clean_1"`),
+		CustomerName:  "Musterfirma GmbH",
+		CustomerEmail: "ap@muster.de",
+		CustomerAddress: &Address{
+			Line1:      "Friedrichstr. 1",
+			City:       "Berlin",
+			PostalCode: "10117",
+			Country:    "DE",
+		},
+		Metadata: map[string]string{
+			"zh_buyer_ref": "04011000-1234512345-06",
+		},
+		TotalTaxAmounts: []TaxAmount{
+			{Amount: 1900, Inclusive: false, TaxRate: &TaxRate{Percentage: 19}},
+		},
+		Lines: LinesWrapper{
+			Data: []InvoiceLine{
+				{
+					ID:       "il_1",
+					Amount:   10000,
+					Quantity: 1,
+					Period:   &Period{Start: 1775001600, End: 1777593600},
+					Price:    &Price{ID: "price_1", UnitAmount: 10000, TaxBehavior: "exclusive"},
+				},
+			},
+		},
+		SellerProfile: &SellerProfile{
+			LegalName:   "Seller GmbH",
+			ContactName: "Max Mustermann",
+			Phone:       "+49 30 901820",
+			Email:       "billing@seller.de",
+			IBAN:        "DE89370400440532013000",
+			VATID:       "DE123456789",
+			Country:     "DE",
+		},
+	}
+}
+
+func hasRule(rep *Report, ruleID string) bool {
+	for _, f := range rep.Findings {
+		if f.RuleID == ruleID {
+			return true
+		}
+	}
+	return false
+}
+
 func TestValidateLeitwegID(t *testing.T) {
+	alnumValid := makeLeitweg("04011000", "ABC123xyz")
 	valid := []string{
 		"04011000-12345-03",
 		"04011000-1234512345-06",
+		"  " + alnumValid + "  ",
 	}
 	for _, id := range valid {
 		if err := ValidateLeitwegID(id); err != nil {
@@ -22,12 +91,230 @@ func TestValidateLeitwegID(t *testing.T) {
 		"04011000-1234512345-10", // wrong check digit
 		"1-123-00",               // too short grobadresse
 		"04011000-12345",         // missing check digit
+		"04011000-ABC*1-00",      // invalid character in shape
 	}
 	for _, id := range invalid {
 		if err := ValidateLeitwegID(id); err == nil {
 			t.Errorf("expected %q to fail validation", id)
 		}
 	}
+
+	if got := mod97Alnum("04011000-00"); got != -1 {
+		t.Errorf("expected -1 for non-alphanumeric input, got %d", got)
+	}
+}
+
+func TestCheckJSONErrors(t *testing.T) {
+	if _, err := CheckJSON([]byte(`{not-json`)); err == nil {
+		t.Fatalf("expected error on malformed JSON")
+	}
+}
+
+func TestCheckInvoiceReadyAndAllRules(t *testing.T) {
+	t.Run("clean_ready_invoice", func(t *testing.T) {
+		rep := CheckInvoice(cleanInvoice())
+		if !rep.Ready || rep.ErrorCount != 0 || rep.WarningCount != 0 {
+			t.Fatalf("expected zero findings on clean invoice, got %+v", rep)
+		}
+		if rep.BuyerRefSource != "invoice.metadata.zh_buyer_ref" {
+			t.Errorf("unexpected BuyerRefSource: %q", rep.BuyerRefSource)
+		}
+	})
+
+	t.Run("expanded_customer_fallback_for_fields_ref_and_vat", func(t *testing.T) {
+		inv := cleanInvoice()
+		inv.Metadata = nil
+		inv.CustomerName = ""
+		inv.CustomerEmail = ""
+		inv.CustomerAddress = nil
+		inv.CustomerTaxIDs = nil
+		inv.CustomerRaw = []byte(`{
+			"id": "cus_expanded_9",
+			"name": "Expanded Buyer AG",
+			"email": "ap@expanded.de",
+			"address": {"line1": "Ring 2", "city": "Munich", "postal_code": "80331", "country": "DE"},
+			"metadata": {"zh_buyer_ref": "PO-EXP-42", "zh_vat_id": "DE999888777"},
+			"tax_ids": {"data": [{"type": "eu_vat", "value": "DE111222333"}]}
+		}`)
+		rep := CheckInvoice(inv)
+		if !rep.Ready {
+			t.Fatalf("expected ready invoice via expanded customer, got %+v", rep.Findings)
+		}
+		if rep.CustomerID != "cus_expanded_9" || rep.BuyerRef != "PO-EXP-42" || rep.BuyerRefSource != "customer.metadata.zh_buyer_ref" {
+			t.Errorf("unexpected customer fallback fields: %+v", rep)
+		}
+	})
+
+	t.Run("malformed_customer_raw_falls_back_cleanly", func(t *testing.T) {
+		inv := cleanInvoice()
+		inv.CustomerRaw = []byte(`12345`)
+		rep := CheckInvoice(inv)
+		if rep.CustomerID != "" || !rep.Ready {
+			t.Fatalf("expected empty customer ID and ready report, got %+v", rep)
+		}
+	})
+
+	t.Run("buyer_ref_custom_fields_and_invalid_leitweg", func(t *testing.T) {
+		inv := cleanInvoice()
+		inv.Metadata = nil
+		inv.CustomFields = []CustomField{
+			{Name: "Other", Value: "ignore"},
+			{Name: "Bestellnummer", Value: "04011000-1234512345-99"}, // invalid check digit
+		}
+		rep := CheckInvoice(inv)
+		if rep.Ready || !hasRule(rep, "BR-DE-15") {
+			t.Fatalf("expected BR-DE-15 for bad Leitweg-ID in custom_fields, got %+v", rep.Findings)
+		}
+		if rep.BuyerRefSource != "invoice.custom_fields" {
+			t.Errorf("expected source invoice.custom_fields, got %q", rep.BuyerRefSource)
+		}
+	})
+
+	t.Run("missing_br01_br02_br05_bt72", func(t *testing.T) {
+		inv := cleanInvoice()
+		inv.ID = ""
+		inv.Number = ""
+		inv.Created = 0
+		inv.PeriodEnd = 0
+		inv.Currency = "eu"
+		inv.StatusTransitions = nil
+		rep := CheckInvoice(inv)
+		for _, r := range []string{"BR-01", "BR-02", "BR-05", "BT-72"} {
+			if !hasRule(rep, r) {
+				t.Errorf("expected rule %s, findings=%+v", r, rep.Findings)
+			}
+		}
+	})
+
+	t.Run("br02_finalized_at_fallback", func(t *testing.T) {
+		inv := cleanInvoice()
+		inv.Created = 0
+		inv.PeriodEnd = 0
+		inv.StatusTransitions = &StatusTransitions{FinalizedAt: 1775001600}
+		rep := CheckInvoice(inv)
+		if hasRule(rep, "BR-02") || hasRule(rep, "BT-72") {
+			t.Fatalf("did not expect BR-02/BT-72 with finalized_at set, got %+v", rep.Findings)
+		}
+	})
+
+	t.Run("br_de_1_unpaid_missing_iban_vs_paid", func(t *testing.T) {
+		inv := cleanInvoice()
+		inv.Paid = false
+		inv.SellerProfile.IBAN = ""
+		rep := CheckInvoice(inv)
+		if !hasRule(rep, "BR-DE-1") {
+			t.Fatalf("expected BR-DE-1 on unpaid invoice missing IBAN")
+		}
+		inv.Paid = true
+		repPaid := CheckInvoice(inv)
+		if hasRule(repPaid, "BR-DE-1") {
+			t.Fatalf("did not expect BR-DE-1 when Paid=true")
+		}
+	})
+
+	t.Run("br_de_2_missing_fields_and_nil_profile", func(t *testing.T) {
+		inv := cleanInvoice()
+		inv.SellerProfile.ContactName = ""
+		inv.SellerProfile.Phone = ""
+		inv.SellerProfile.Email = ""
+		rep := CheckInvoice(inv)
+		if !hasRule(rep, "BR-DE-2") || rep.ErrorCount == 0 {
+			t.Fatalf("expected BR-DE-2 error for incomplete seller_profile")
+		}
+
+		inv2 := cleanInvoice()
+		inv2.SellerProfile = nil
+		rep2 := CheckInvoice(inv2)
+		if !hasRule(rep2, "BR-DE-2") || rep2.WarningCount == 0 || !rep2.Ready {
+			t.Fatalf("expected BR-DE-2 warning only for nil seller_profile, got %+v", rep2)
+		}
+	})
+
+	t.Run("buyer_fields_brde21_br08_br10_br16", func(t *testing.T) {
+		inv := cleanInvoice()
+		inv.CustomerEmail = ""
+		inv.CustomerName = ""
+		inv.CustomerAddress = &Address{Country: "DEU", City: "", PostalCode: ""}
+		inv.Lines.Data = nil
+		rep := CheckInvoice(inv)
+		for _, r := range []string{"BR-DE-21", "BR-08", "BR-10", "BR-10-POST", "BR-16"} {
+			if !hasRule(rep, r) {
+				t.Errorf("expected rule %s, findings=%+v", r, rep.Findings)
+			}
+		}
+	})
+
+	t.Run("bg26_period_edge_cases", func(t *testing.T) {
+		inv := cleanInvoice()
+		inv.Lines.Data = []InvoiceLine{
+			{ID: "il_pror_miss", Proration: true, Amount: 500, Period: nil},
+			{ID: "il_pror_inv", Proration: true, Amount: 500, Period: &Period{Start: 200, End: 100}},
+			{ID: "il_norm_inv", Proration: false, Amount: 500, Period: &Period{Start: 200, End: 100}},
+		}
+		rep := CheckInvoice(inv)
+		var count int
+		for _, f := range rep.Findings {
+			if f.RuleID == "BG-26" {
+				count++
+			}
+		}
+		if count != 3 {
+			t.Fatalf("expected 3 BG-26 findings, got %d (%+v)", count, rep.Findings)
+		}
+	})
+
+	t.Run("vat_validation_and_metadata_fallback", func(t *testing.T) {
+		inv := cleanInvoice()
+		inv.Metadata["zh_vat_id"] = "INVALID!"
+		rep := CheckInvoice(inv)
+		if !hasRule(rep, "BT-48") {
+			t.Fatalf("expected BT-48 error on invalid invoice.metadata.zh_vat_id, got %+v", rep.Findings)
+		}
+
+		inv2 := cleanInvoice()
+		inv2.CustomerRaw = []byte(`{"id":"cus_v","metadata":{"zh_vat_id":"FR12345678901"}}`)
+		inv2.SellerProfile.Country = "de"
+		rep2 := CheckInvoice(inv2)
+		if !rep2.Ready {
+			t.Fatalf("expected valid VAT via customer.metadata.zh_vat_id, got %+v", rep2.Findings)
+		}
+	})
+
+	t.Run("rounding_drift_branches", func(t *testing.T) {
+		// Nil Tax sums from TotalTaxAmounts; inclusive with mixed exclusive line + discount + line TaxRates override.
+		inv := cleanInvoice()
+		inv.Tax = nil
+		inv.Subtotal = 10000
+		inv.Total = 10000
+		inv.TotalTaxAmounts = []TaxAmount{
+			{Amount: 1597, Inclusive: true, TaxRate: &TaxRate{Percentage: 19}},
+		}
+		inv.TotalDiscountAmounts = []DiscountAmount{{Amount: 100}}
+		inv.Lines.Data = []InvoiceLine{
+			{ID: "l1", Amount: 5000, Quantity: 1, Price: &Price{UnitAmount: 5000, TaxBehavior: "exclusive"}},
+			{ID: "l2", Amount: 5100, Quantity: 1, TaxRates: []TaxRate{{Percentage: 19}}, Price: &Price{UnitAmount: 5100, TaxBehavior: "inclusive"}},
+		}
+		drift := detectRoundingDrift(inv)
+		if drift == 0 {
+			t.Errorf("expected non-zero drift on mismatched mixed total")
+		}
+
+		// Zero drift exact inclusive invoice (gross 11900, tax 1900, net 10000).
+		invZero := cleanInvoice()
+		invZero.TotalTaxAmounts = []TaxAmount{{Amount: 1900, Inclusive: true, TaxRate: &TaxRate{Percentage: 19}}}
+		invZero.Lines.Data[0].Amount = 11900
+		invZero.Lines.Data[0].Price.TaxBehavior = "inclusive"
+		if got := detectRoundingDrift(invZero); got != 0 {
+			t.Errorf("expected zero drift, got %d", got)
+		}
+
+		if got := roundDivHalfUp(-15, 10); got != -2 {
+			t.Errorf("expected -2 for negative half-up, got %d", got)
+		}
+		if got := roundDivHalfUp(10, 0); got != 0 {
+			t.Errorf("expected 0 when denominator <= 0, got %d", got)
+		}
+	})
 }
 
 func TestCheckFixtures(t *testing.T) {
@@ -97,13 +384,7 @@ func TestCheckFixtures(t *testing.T) {
 		if !rep.Ready {
 			t.Fatalf("expected Ready=true (only warnings), got errors: %+v", rep.Findings)
 		}
-		var sawDrift bool
-		for _, f := range rep.Findings {
-			if f.RuleID == "BR-CO-15" {
-				sawDrift = true
-			}
-		}
-		if !sawDrift {
+		if !hasRule(rep, "BR-CO-15") {
 			t.Fatalf("expected BR-CO-15 drift warning; findings=%+v", rep.Findings)
 		}
 	})
@@ -129,16 +410,7 @@ func TestReverseChargeRequiresVAT(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rep.Ready {
-		t.Fatalf("expected Ready=false for missing EU reverse-charge VAT ID")
-	}
-	var sawAE bool
-	for _, f := range rep.Findings {
-		if f.RuleID == "BR-AE-02" {
-			sawAE = true
-		}
-	}
-	if !sawAE {
-		t.Fatalf("expected BR-AE-02 finding, got %+v", rep.Findings)
+	if rep.Ready || !hasRule(rep, "BR-AE-02") {
+		t.Fatalf("expected BR-AE-02 blocking error, got %+v", rep.Findings)
 	}
 }
