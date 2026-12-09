@@ -1,5 +1,7 @@
 # `zughook-link`
 
+[![CI](https://github.com/dnoe/zughook-link/actions/workflows/ci.yml/badge.svg)](https://github.com/dnoe/zughook-link/actions/workflows/ci.yml)
+
 Official open-source (MIT) companion CLI for **[zughook.dev](https://zughook.dev)** — the hosted Stripe-to-EN 16931 webhook service that turns `invoice.finalized` events into KoSIT-verified ZUGFeRD 2.5.2 PDF/A-3b and XRechnung 3.0.2 XML without leaving Stripe Billing.
 
 Performs offline pre-flight EN 16931 / `BR-DE-*` linting, deterministic client-side PII scrubbing, Stripe customer metadata tagging, and preview rendering with zero CGO dependencies in a single static binary.
@@ -72,6 +74,20 @@ Without `--api-key`, `preview` hits the rate-limited `/v1/sandbox/render` endpoi
 | `BT-48` | Buyer VAT ID | `invoice.customer_tax_ids[0]` -> `customer.metadata.zh_vat_id` |
 | `BG-26` (`BT-134`/`135`) | Line Billing Period | `lines.data[i].period.start` / `.end` (Unix UTC) |
 | `BT-72` | Delivery / Supply Date | `invoice.period_end` -> `invoice.status_transitions.finalized_at` |
+
+## Testing & Quality
+
+`zughook-link` maintains >95% statement coverage across all packages and runs continuously via [GitHub Actions CI](https://github.com/dnoe/zughook-link/actions/workflows/ci.yml) across Linux, macOS, and Windows:
+
+- **12-Fixture Corpus Matrix (`testdata/`)**: Ready and blocking invoices covering B2B, B2G alphanumeric `Leitweg-ID`s, `BR-CO-15` tax-inclusive drift, `BG-26`/`BR-27` prorations, EU `§13b UStG` reverse charge, non-EU exports, paid card settlements, expanded Stripe customer objects, and mixed 19%/7% VAT.
+- **Property-Based Tests**: ISO 7064 Mod 97-10 single-char mutation and adjacent-transposition verification across 200+ generated numeric/alphanumeric Leitweg-IDs, exhaustive 28-country EU reverse-charge matrix checks, and 500+ rounding drift sweeps.
+- **Scrub → Lint Guarantee**: Every passing fixture remains valid after deterministic PII redaction (`scrub`), with Unicode/deep-nesting/250-line safety checks.
+- **Native Go Fuzzers & Benchmarks**: `FuzzValidateLeitwegID`, `FuzzCheckJSON`, `FuzzScrubJSON`, and `FuzzReorderFlags`, plus `-race` concurrency stress tests and real-binary E2E CLI subprocess tests.
+
+```bash
+go test -count=1 -race -cover ./...
+go test -run=^$ -fuzz=FuzzCheckJSON -fuzztime=5s ./internal/lint
+```
 
 ## Hosted Webhook Service (`zughook.dev`)
 

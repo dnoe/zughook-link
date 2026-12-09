@@ -1,0 +1,19 @@
+{
+  "id": "",
+  "number": "",
+  "currency": "EU",
+  "created": 0,
+  "paid": false,
+  "customer": "cus_KitchenSink0",
+  "customer_name": "",
+  "customer_email": "",
+  "customer_address": {"line1": "", "city": "", "postal_code": "", "country": "D"},
+  "metadata": {"zh_vat_id": "INVALID_VAT"},
+  "seller_profile": {
+    "seller_contact_name": "",
+    "seller_phone": "",
+    "seller_email": "",
+    "seller_iban": ""
+  },
+  "lines": {"data": []}
+}

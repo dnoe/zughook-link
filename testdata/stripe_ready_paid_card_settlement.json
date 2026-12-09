@@ -1,0 +1,36 @@
+{
+  "id": "in_ReadyPaidCard",
+  "number": "INV-2026-1006",
+  "currency": "eur",
+  "created": 1775001600,
+  "period_end": 1777593600,
+  "paid": true,
+  "subtotal": 4900,
+  "tax": 931,
+  "total": 5831,
+  "amount_paid": 5831,
+  "amount_remaining": 0,
+  "customer": "cus_CardBuyer",
+  "customer_name": "Hanseatic Trade GmbH",
+  "customer_email": "billing@hanseatic.de",
+  "customer_address": {
+    "line1": "Jungfernstieg 30",
+    "city": "Hamburg",
+    "postal_code": "20354",
+    "country": "DE"
+  },
+  "metadata": {"zh_buyer_ref": "ORD-CARD-1006"},
+  "seller_profile": {
+    "legal_name": "Seller SaaS GmbH",
+    "seller_contact_name": "Clara Hoffmann",
+    "seller_phone": "+49 30 901820",
+    "seller_email": "billing@sellersaas.de",
+    "seller_iban": ""
+  },
+  "total_tax_amounts": [
+    {"amount": 931, "inclusive": false, "tax_rate": {"id": "txr_de_19", "percentage": 19.0}}
+  ],
+  "lines": {
+    "data": [{"id": "il_card_1", "amount": 4900, "quantity": 1}]
+  }
+}

@@ -1,0 +1,38 @@
+{
+  "id": "in_ReadyExpandedCust",
+  "number": "INV-2026-1007",
+  "currency": "eur",
+  "created": 1775001600,
+  "period_end": 1777593600,
+  "paid": true,
+  "subtotal": 8000,
+  "tax": 1520,
+  "total": 9520,
+  "customer": {
+    "id": "cus_Expanded77",
+    "name": "Rheinland Data AG",
+    "email": "fibu@rheinland-data.de",
+    "address": {
+      "line1": "Domkloster 4",
+      "city": "Köln",
+      "postal_code": "50667",
+      "country": "DE"
+    },
+    "metadata": {
+      "zh_buyer_ref": "04011000-12345-03",
+      "zh_vat_id": "DE254879102"
+    },
+    "tax_ids": {
+      "data": [{"type": "eu_vat", "value": "DE254879102"}]
+    }
+  },
+  "seller_profile": {
+    "legal_name": "Seller SaaS GmbH",
+    "seller_contact_name": "Clara Hoffmann",
+    "seller_phone": "+49 30 901820",
+    "seller_email": "billing@sellersaas.de"
+  },
+  "lines": {
+    "data": [{"id": "il_exp_1", "amount": 8000, "quantity": 1}]
+  }
+}

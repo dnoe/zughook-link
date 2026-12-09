@@ -1,0 +1,50 @@
+{
+  "id": "in_ReadyMixedVAT",
+  "number": "INV-2026-1008",
+  "currency": "eur",
+  "created": 1775001600,
+  "period_end": 1777593600,
+  "paid": false,
+  "subtotal": 12000,
+  "tax": 2040,
+  "total": 14040,
+  "customer": "cus_MixedVAT",
+  "customer_name": "Kultur & Technik GmbH",
+  "customer_email": "ap@kulturtechnik.de",
+  "customer_address": {
+    "line1": "Museumsinsel 1",
+    "city": "Berlin",
+    "postal_code": "10178",
+    "country": "DE"
+  },
+  "metadata": {"zh_buyer_ref": "PO-MIXED-19-7"},
+  "seller_profile": {
+    "legal_name": "Seller SaaS GmbH",
+    "seller_contact_name": "Clara Hoffmann",
+    "seller_phone": "+49 30 901820",
+    "seller_email": "billing@sellersaas.de",
+    "seller_iban": "DE89370400440532013000"
+  },
+  "total_tax_amounts": [
+    {"amount": 1900, "inclusive": false, "tax_rate": {"id": "txr_19", "percentage": 19.0}},
+    {"amount": 140, "inclusive": false, "tax_rate": {"id": "txr_7", "percentage": 7.0}}
+  ],
+  "lines": {
+    "data": [
+      {
+        "id": "il_std_19",
+        "description": "Cloud Hosting (19% VAT)",
+        "amount": 10000,
+        "quantity": 1,
+        "tax_rates": [{"id": "txr_19", "percentage": 19.0}]
+      },
+      {
+        "id": "il_red_7",
+        "description": "Technical Handbook PDF/eBook (7% VAT)",
+        "amount": 2000,
+        "quantity": 1,
+        "tax_rates": [{"id": "txr_7", "percentage": 7.0}]
+      }
+    ]
+  }
+}

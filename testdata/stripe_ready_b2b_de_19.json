@@ -1,0 +1,46 @@
+{
+  "id": "in_ReadyB2B19",
+  "number": "INV-2026-1001",
+  "currency": "eur",
+  "created": 1775001600,
+  "period_start": 1775001600,
+  "period_end": 1777593600,
+  "status": "open",
+  "paid": false,
+  "subtotal": 10000,
+  "tax": 1900,
+  "total": 11900,
+  "customer": "cus_ReadyB2B19",
+  "customer_name": "Bavaria Cloud GmbH",
+  "customer_email": "ap@bavariacloud.de",
+  "customer_address": {
+    "line1": "Maximilianstraße 12",
+    "city": "München",
+    "postal_code": "80539",
+    "country": "DE"
+  },
+  "customer_tax_ids": [{"type": "eu_vat", "value": "DE298765432"}],
+  "metadata": {"zh_buyer_ref": "PO-2026-B2B-1001"},
+  "seller_profile": {
+    "legal_name": "Seller SaaS GmbH",
+    "seller_contact_name": "Clara Hoffmann",
+    "seller_phone": "+49 30 901820",
+    "seller_email": "billing@sellersaas.de",
+    "seller_iban": "DE89370400440532013000"
+  },
+  "total_tax_amounts": [
+    {"amount": 1900, "inclusive": false, "tax_rate": {"id": "txr_de_19", "percentage": 19.0, "inclusive": false}}
+  ],
+  "lines": {
+    "data": [
+      {
+        "id": "il_b2b_1",
+        "description": "Team Plan Annual",
+        "amount": 10000,
+        "quantity": 1,
+        "period": {"start": 1775001600, "end": 1777593600},
+        "price": {"id": "price_team_yr", "unit_amount": 10000, "tax_behavior": "exclusive"}
+      }
+    ]
+  }
+}

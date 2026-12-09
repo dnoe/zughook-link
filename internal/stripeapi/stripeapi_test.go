@@ -2,9 +2,11 @@ package stripeapi
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -14,9 +16,8 @@ func TestFetchAndTagCustomer(t *testing.T) {
 		gotAuth = r.Header.Get("Authorization")
 		gotPath = r.URL.RequestURI()
 		if r.Method == http.MethodPost {
-			buf := make([]byte, 4096)
-			n, _ := r.Body.Read(buf)
-			gotBody = string(buf[:n])
+			raw, _ := io.ReadAll(r.Body)
+			gotBody = string(raw)
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte(`{"id":"cus_123"}`))
 			return
@@ -28,7 +29,7 @@ func TestFetchAndTagCustomer(t *testing.T) {
 	c := NewClient("sk_test_999")
 	c.BaseURL = srv.URL
 
-	inv, err := c.FetchInvoice(context.Background(), "in_123")
+	inv, err := c.FetchInvoice(context.Background(), " in_123 ")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +40,7 @@ func TestFetchAndTagCustomer(t *testing.T) {
 		t.Fatalf("unexpected body %s", inv)
 	}
 
-	if err := c.TagCustomer(context.Background(), "cus_123", "04011000-1234512345-06", "de 123456789"); err != nil {
+	if err := c.TagCustomer(context.Background(), " cus_123 ", "04011000-1234512345-06", "de 123456789"); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(gotBody, "metadata%5Bzh_buyer_ref%5D=04011000-1234512345-06") ||
@@ -48,7 +49,7 @@ func TestFetchAndTagCustomer(t *testing.T) {
 	}
 }
 
-func TestClientDefaultsAndErrorBranches(t *testing.T) {
+func TestClientDefaultsErrorsCancelAndConcurrency(t *testing.T) {
 	zero := &Client{APIKey: "sk_x"}
 	if zero.base() != DefaultBaseURL {
 		t.Errorf("expected default base %s, got %s", DefaultBaseURL, zero.base())
@@ -75,6 +76,8 @@ func TestClientDefaultsAndErrorBranches(t *testing.T) {
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case "/invoices/in_ok":
+			_, _ = w.Write([]byte(`{"id":"in_ok"}`))
 		case "/invoices/in_404":
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = w.Write([]byte("invoice missing"))
@@ -84,8 +87,11 @@ func TestClientDefaultsAndErrorBranches(t *testing.T) {
 		case "/customers/cus_rawerr":
 			w.WriteHeader(http.StatusInternalServerError)
 			_, _ = w.Write([]byte("upstream exploded"))
+		case "/customers/cus_ok":
+			_, _ = w.Write([]byte(`{"id":"cus_ok"}`))
 		}
 	}))
+	defer srv.Close()
 	c.BaseURL = srv.URL
 
 	if _, err := c.FetchInvoice(context.Background(), "in_404"); err == nil || !strings.Contains(err.Error(), "stripe api 404") {
@@ -98,11 +104,29 @@ func TestClientDefaultsAndErrorBranches(t *testing.T) {
 		t.Errorf("expected raw body error, got %v", err)
 	}
 
-	srv.Close()
-	if _, err := c.FetchInvoice(context.Background(), "in_net"); err == nil {
-		t.Errorf("expected network error on closed server")
+	// Context cancellation
+	ctxCancel, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := c.FetchInvoice(ctxCancel, "in_ok"); err == nil {
+		t.Errorf("expected error on cancelled context FetchInvoice")
 	}
-	if err := c.TagCustomer(context.Background(), "cus_net", "PO-1", ""); err == nil {
-		t.Errorf("expected network error on closed server")
+	if err := c.TagCustomer(ctxCancel, "cus_ok", "PO-1", ""); err == nil {
+		t.Errorf("expected error on cancelled context TagCustomer")
 	}
+
+	// Concurrent FetchInvoice & TagCustomer calls under -race
+	var wg sync.WaitGroup
+	for g := 0; g < 16; g++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := c.FetchInvoice(context.Background(), "in_ok"); err != nil {
+				t.Errorf("concurrent FetchInvoice failed: %v", err)
+			}
+			if err := c.TagCustomer(context.Background(), "cus_ok", "PO-1", ""); err != nil {
+				t.Errorf("concurrent TagCustomer failed: %v", err)
+			}
+		}()
+	}
+	wg.Wait()
 }

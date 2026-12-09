@@ -1,0 +1,31 @@
+{
+  "id": "in_ReadyExportUS",
+  "number": "INV-2026-1005",
+  "currency": "usd",
+  "created": 1775001600,
+  "period_end": 1777593600,
+  "paid": true,
+  "subtotal": 29900,
+  "tax": 0,
+  "total": 29900,
+  "customer": "cus_USCorp",
+  "customer_name": "Pacific Widget Inc.",
+  "customer_email": "ap@pacificwidget.com",
+  "customer_address": {
+    "line1": "500 Market St",
+    "city": "San Francisco",
+    "postal_code": "94105",
+    "country": "US"
+  },
+  "metadata": {"zh_buyer_ref": "PO-US-500"},
+  "seller_profile": {
+    "legal_name": "Seller SaaS GmbH",
+    "seller_contact_name": "Clara Hoffmann",
+    "seller_phone": "+49 30 901820",
+    "seller_email": "billing@sellersaas.de",
+    "country": "DE"
+  },
+  "lines": {
+    "data": [{"id": "il_us_1", "amount": 29900, "quantity": 1}]
+  }
+}

@@ -20,7 +20,7 @@ func ScrubJSON(raw []byte) ([]byte, error) {
 	if err := dec.Decode(&doc); err != nil {
 		return nil, fmt.Errorf("decode json for scrub: %w", err)
 	}
-	scrubValue("", doc)
+	doc = scrubValue("", doc)
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
@@ -40,7 +40,11 @@ func scrubValue(key string, v any) any {
 		return val
 	case []any:
 		for i, item := range val {
-			val[i] = scrubValue(key, item)
+			if _, ok := item.(string); ok {
+				val[i] = scrubField(key, item)
+			} else {
+				val[i] = scrubValue(key, item)
+			}
 		}
 		return val
 	default:
@@ -57,13 +61,13 @@ func scrubField(key string, v any) any {
 			return ""
 		}
 		switch lower {
-		case "customer_name", "name", "account_name", "recipient_name", "seller_contact_name":
+		case "customer_name", "name", "legal_name", "account_name", "recipient_name", "seller_contact_name":
 			return deterministicCompany(typed)
 		case "customer_email", "email", "seller_email":
 			return deterministicEmail(typed)
 		case "customer_phone", "phone", "seller_phone":
 			return "+49 30 901820"
-		case "line1":
+		case "line1", "street":
 			return "Musterstraße 1"
 		case "line2":
 			return ""
@@ -75,8 +79,12 @@ func scrubField(key string, v any) any {
 			return "BE"
 		case "zh_buyer_ref":
 			return "04011000-1234512345-06"
-		case "zh_vat_id":
+		case "zh_vat_id", "seller_vat_id":
 			return maskVATID(typed)
+		case "seller_iban", "iban":
+			return "DE89370400440532013000"
+		case "seller_tax_number":
+			return "12/345/67890"
 		case "value":
 			// Handles custom_fields or tax_ids entries cleanly.
 			if looksLikeVAT(typed) {
@@ -126,6 +134,19 @@ func scrubField(key string, v any) any {
 		}
 		return scrubValue(key, typed)
 	case []any:
+		if lower == "custom_fields" {
+			for _, item := range typed {
+				if m, ok := item.(map[string]any); ok {
+					for ck, cv := range m {
+						if strings.ToLower(ck) == "name" {
+							continue // preserve field label ("Leitweg-ID", "PO", "Bestellnummer") for EN 16931 linting
+						}
+						m[ck] = scrubField(ck, cv)
+					}
+				}
+			}
+			return typed
+		}
 		if lower == "customer_tax_ids" || lower == "tax_ids" {
 			for _, item := range typed {
 				if m, ok := item.(map[string]any); ok {
