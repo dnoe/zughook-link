@@ -19,7 +19,7 @@ import (
 )
 
 var (
-	version = "0.1.0"
+	version = "0.2.0"
 	commit  = "dev"
 )
 
@@ -78,6 +78,7 @@ func cmdCheck(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	jsonOut := fs.Bool("json", false, "output JSON report")
 	stripeAPIURL := fs.String("stripe-api-url", "", "Override Stripe API base URL")
+	stripeVersion := fs.String("stripe-version", stripeapi.DefaultStripeAPIVersion, "Stripe-Version API header for in_xxx lookups")
 	if err := fs.Parse(reorderFlags(args)); err != nil {
 		return 1
 	}
@@ -98,6 +99,9 @@ func cmdCheck(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		sc := stripeapi.NewClient(apiKey)
 		if *stripeAPIURL != "" {
 			sc.BaseURL = *stripeAPIURL
+		}
+		if *stripeVersion != "" {
+			sc.APIVersion = *stripeVersion
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
@@ -194,6 +198,7 @@ func cmdTag(args []string, stdout, stderr io.Writer) int {
 	buyerRef := fs.String("buyer-ref", "", "BT-10 Buyer Reference (Leitweg-ID or PO #)")
 	vatID := fs.String("vat-id", "", "Optional buyer VAT ID (BT-48)")
 	baseURL := fs.String("stripe-api-url", "", "Override Stripe API base URL")
+	stripeVersion := fs.String("stripe-version", stripeapi.DefaultStripeAPIVersion, "Stripe-Version API header")
 	if err := fs.Parse(args); err != nil {
 		return 1
 	}
@@ -201,7 +206,7 @@ func cmdTag(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "usage: zughook-link tag --customer <cus_xxx> --buyer-ref <leitweg_or_po> [--vat-id <DE...>]")
 		return 1
 	}
-	if strings.TrimSpace(*buyerRef) != "" && strings.Count(strings.TrimSpace(*buyerRef), "-") == 2 {
+	if strings.TrimSpace(*buyerRef) != "" && lint.IsLeitwegID(*buyerRef) {
 		if err := lint.ValidateLeitwegID(*buyerRef); err != nil {
 			fmt.Fprintf(stderr, "invalid Leitweg-ID: %v\n", err)
 			return 2
@@ -212,13 +217,16 @@ func cmdTag(args []string, stdout, stderr io.Writer) int {
 	if *baseURL != "" {
 		sc.BaseURL = *baseURL
 	}
+	if *stripeVersion != "" {
+		sc.APIVersion = *stripeVersion
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	if err := sc.TagCustomer(ctx, *customerID, *buyerRef, *vatID); err != nil {
 		fmt.Fprintf(stderr, "error tagging Stripe customer: %v\n", err)
 		return 1
 	}
-	fmt.Fprintf(stdout, "Tagged Stripe customer %s (zh_buyer_ref=%q, zh_vat_id=%q)\n", *customerID, *buyerRef, *vatID)
+	fmt.Fprintf(stdout, "Tagged Stripe customer %s (invoice_settings.custom_fields / tax_ids updated; applies to new invoices created after tagging: buyer_ref=%q, vat_id=%q)\n", *customerID, *buyerRef, *vatID)
 	return 0
 }
 

@@ -8,6 +8,9 @@
   "subtotal": 8000,
   "tax": 1520,
   "total": 9520,
+  "total_tax_amounts": [
+    {"amount": 1520, "inclusive": false, "taxable_amount": 8000, "tax_rate": "txr_19"}
+  ],
   "customer": {
     "id": "cus_Expanded77",
     "name": "Rheinland Data AG",
@@ -18,9 +21,10 @@
       "postal_code": "50667",
       "country": "DE"
     },
-    "metadata": {
-      "zh_buyer_ref": "04011000-12345-03",
-      "zh_vat_id": "DE254879102"
+    "invoice_settings": {
+      "custom_fields": [
+        {"name": "Leitweg-ID", "value": "04011000-12345-03"}
+      ]
     },
     "tax_ids": {
       "data": [{"type": "eu_vat", "value": "DE254879102"}]
@@ -28,11 +32,24 @@
   },
   "seller_profile": {
     "legal_name": "Seller SaaS GmbH",
+    "street": "Torstraße 120",
+    "city": "Berlin",
+    "postal_code": "10119",
+    "country": "DE",
+    "seller_vat_id": "DE123456789",
     "seller_contact_name": "Clara Hoffmann",
     "seller_phone": "+49 30 901820",
     "seller_email": "billing@sellersaas.de"
   },
   "lines": {
-    "data": [{"id": "il_exp_1", "amount": 8000, "quantity": 1}]
+    "data": [
+      {
+        "id": "il_exp_1",
+        "amount": 8000,
+        "amount_excluding_tax": 8000,
+        "quantity": 1,
+        "tax_amounts": [{"amount": 1520, "taxable_amount": 8000, "tax_rate": "txr_19"}]
+      }
+    ]
   }
 }

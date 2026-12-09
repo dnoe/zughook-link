@@ -1,0 +1,18 @@
+{
+  "id": "in_CustMetaOnly",
+  "number": "INV-2026-CM1",
+  "currency": "eur",
+  "created": 1775001600,
+  "period_end": 1777593600,
+  "paid": true,
+  "total": 11900,
+  "tax": 1900,
+  "customer": {
+    "id": "cus_MetaOnly9",
+    "name": "Altbestand GmbH",
+    "email": "ap@altbestand.de",
+    "address": {"line1": "Ring 5", "city": "Berlin", "postal_code": "10115", "country": "DE"},
+    "metadata": {"zh_buyer_ref": "PO-CUST-META-ONLY"}
+  },
+  "lines": {"data": [{"id": "il_cm_1", "amount": 10000, "quantity": 1, "tax_amounts": [{"amount": 1900, "taxable_amount": 10000, "tax_rate": "txr_19"}]}]}
+}

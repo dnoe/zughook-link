@@ -39,7 +39,7 @@ func cleanInvoice() *StripeInvoice {
 			"zh_buyer_ref": "04011000-1234512345-06",
 		},
 		TotalTaxAmounts: []TaxAmount{
-			{Amount: 1900, Inclusive: false, TaxRate: &TaxRate{Percentage: 19}},
+			{Amount: 1900, Inclusive: false, TaxRate: TaxRateRef{Expanded: &TaxRate{Percentage: 19}}},
 		},
 		Lines: LinesWrapper{
 			Data: []InvoiceLine{
@@ -76,6 +76,7 @@ func hasRule(rep *Report, ruleID string) bool {
 func TestValidateLeitwegID(t *testing.T) {
 	alnumValid := makeLeitweg("04011000", "ABC123xyz")
 	valid := []string{
+		"04011000-45",
 		"04011000-12345-03",
 		"04011000-1234512345-06",
 		"  " + alnumValid + "  ",
@@ -121,7 +122,7 @@ func TestCheckInvoiceReadyAndAllRules(t *testing.T) {
 		}
 	})
 
-	t.Run("expanded_customer_fallback_for_fields_ref_and_vat", func(t *testing.T) {
+	t.Run("expanded_customer_fields_use_invoice_settings_and_reject_metadata_only", func(t *testing.T) {
 		inv := cleanInvoice()
 		inv.Metadata = nil
 		inv.CustomerName = ""
@@ -133,15 +134,27 @@ func TestCheckInvoiceReadyAndAllRules(t *testing.T) {
 			"name": "Expanded Buyer AG",
 			"email": "ap@expanded.de",
 			"address": {"line1": "Ring 2", "city": "Munich", "postal_code": "80331", "country": "DE"},
-			"metadata": {"zh_buyer_ref": "PO-EXP-42", "zh_vat_id": "DE999888777"},
+			"invoice_settings": {"custom_fields": [{"name": "PO", "value": "PO-EXP-42"}]},
 			"tax_ids": {"data": [{"type": "eu_vat", "value": "DE111222333"}]}
 		}`)
 		rep := CheckInvoice(inv)
 		if !rep.Ready {
-			t.Fatalf("expected ready invoice via expanded customer, got %+v", rep.Findings)
+			t.Fatalf("expected ready invoice via expanded customer invoice_settings, got %+v", rep.Findings)
 		}
-		if rep.CustomerID != "cus_expanded_9" || rep.BuyerRef != "PO-EXP-42" || rep.BuyerRefSource != "customer.metadata.zh_buyer_ref" {
+		if rep.CustomerID != "cus_expanded_9" || rep.BuyerRef != "PO-EXP-42" || rep.BuyerRefSource != "customer.invoice_settings.custom_fields.po" {
 			t.Errorf("unexpected customer fallback fields: %+v", rep)
+		}
+
+		// Metadata-only on customer must NOT pass readiness and must give migration hint!
+		invMeta := cleanInvoice()
+		invMeta.Metadata = nil
+		invMeta.CustomerRaw = []byte(`{"id":"cus_m9","metadata":{"zh_buyer_ref":"PO-OLD"}}`)
+		repMeta := CheckInvoice(invMeta)
+		if repMeta.Ready || !hasRule(repMeta, "BR-DE-15") {
+			t.Fatalf("expected BR-DE-15 on customer.metadata-only ref, got %+v", repMeta.Findings)
+		}
+		if !strings.Contains(repMeta.Findings[0].Message, "zughook-link tag") {
+			t.Errorf("expected migration hint mentioning zughook-link tag, got %q", repMeta.Findings[0].Message)
 		}
 	})
 
@@ -165,8 +178,8 @@ func TestCheckInvoiceReadyAndAllRules(t *testing.T) {
 		if rep.Ready || !hasRule(rep, "BR-DE-15") {
 			t.Fatalf("expected BR-DE-15 for bad Leitweg-ID in custom_fields, got %+v", rep.Findings)
 		}
-		if rep.BuyerRefSource != "invoice.custom_fields" {
-			t.Errorf("expected source invoice.custom_fields, got %q", rep.BuyerRefSource)
+		if rep.BuyerRefSource != "invoice.custom_fields.bestellnummer" {
+			t.Errorf("expected source invoice.custom_fields.bestellnummer, got %q", rep.BuyerRefSource)
 		}
 	})
 
@@ -263,7 +276,7 @@ func TestCheckInvoiceReadyAndAllRules(t *testing.T) {
 		}
 	})
 
-	t.Run("vat_validation_and_metadata_fallback", func(t *testing.T) {
+	t.Run("vat_validation_and_eu_vat_only_rule", func(t *testing.T) {
 		inv := cleanInvoice()
 		inv.Metadata["zh_vat_id"] = "INVALID!"
 		rep := CheckInvoice(inv)
@@ -271,12 +284,22 @@ func TestCheckInvoiceReadyAndAllRules(t *testing.T) {
 			t.Fatalf("expected BT-48 error on invalid invoice.metadata.zh_vat_id, got %+v", rep.Findings)
 		}
 
+		// us_ein alone must NOT satisfy EU reverse-charge BT-48; mixed list must pick eu_vat.
 		inv2 := cleanInvoice()
-		inv2.CustomerRaw = []byte(`{"id":"cus_v","metadata":{"zh_vat_id":"FR12345678901"}}`)
-		inv2.SellerProfile.Country = "de"
+		inv2.Metadata = map[string]string{"zh_buyer_ref": "PO-EU"}
+		inv2.Tax = i64(0)
+		inv2.TotalTaxAmounts = nil
+		inv2.CustomerAddress.Country = "FR"
+		inv2.CustomerTaxIDs = []TaxID{{Type: "us_ein", Value: "94-1234567"}}
 		rep2 := CheckInvoice(inv2)
-		if !rep2.Ready {
-			t.Fatalf("expected valid VAT via customer.metadata.zh_vat_id, got %+v", rep2.Findings)
+		if !hasRule(rep2, "BR-AE-02") {
+			t.Fatalf("expected BR-AE-02 when only us_ein present, got %+v", rep2.Findings)
+		}
+
+		inv2.CustomerTaxIDs = append(inv2.CustomerTaxIDs, TaxID{Type: "eu_vat", Value: "FR40303265045"})
+		rep3 := CheckInvoice(inv2)
+		if !rep3.Ready {
+			t.Fatalf("expected Ready when eu_vat present in mixed list, got %+v", rep3.Findings)
 		}
 	})
 
@@ -287,7 +310,7 @@ func TestCheckInvoiceReadyAndAllRules(t *testing.T) {
 		inv.Subtotal = 10000
 		inv.Total = 10000
 		inv.TotalTaxAmounts = []TaxAmount{
-			{Amount: 1597, Inclusive: true, TaxRate: &TaxRate{Percentage: 19}},
+			{Amount: 1597, Inclusive: true, TaxRate: TaxRateRef{Expanded: &TaxRate{Percentage: 19}}},
 		}
 		inv.TotalDiscountAmounts = []DiscountAmount{{Amount: 100}}
 		inv.Lines.Data = []InvoiceLine{
@@ -301,7 +324,7 @@ func TestCheckInvoiceReadyAndAllRules(t *testing.T) {
 
 		// Zero drift exact inclusive invoice (gross 11900, tax 1900, net 10000).
 		invZero := cleanInvoice()
-		invZero.TotalTaxAmounts = []TaxAmount{{Amount: 1900, Inclusive: true, TaxRate: &TaxRate{Percentage: 19}}}
+		invZero.TotalTaxAmounts = []TaxAmount{{Amount: 1900, Inclusive: true, TaxRate: TaxRateRef{Expanded: &TaxRate{Percentage: 19}}}}
 		invZero.Lines.Data[0].Amount = 11900
 		invZero.Lines.Data[0].Price.TaxBehavior = "inclusive"
 		if got := detectRoundingDrift(invZero); got != 0 {
@@ -337,7 +360,7 @@ func TestCheckFixtures(t *testing.T) {
 				sawBG26 = true
 			case "BR-DE-15":
 				sawBRDE15 = true
-				if !strings.Contains(f.FixCommand, "stripe customers update cus_ProrationCorp88") {
+				if !strings.Contains(f.FixCommand, "cus_ProrationCorp88") {
 					t.Errorf("expected fix command with customer id, got %q", f.FixCommand)
 				}
 			case "BR-27":

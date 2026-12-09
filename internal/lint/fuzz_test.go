@@ -41,6 +41,8 @@ func FuzzCheckJSON(f *testing.F) {
 	f.Add([]byte(`{}`))
 	f.Add([]byte(`{"id":"in_1","customer":{},"lines":{"data":[{}]}}`))
 	f.Add([]byte(`{"lines":null}`))
+	f.Add([]byte(`{"id":"in_unexp","currency":"eur","created":1775001600,"total":11900,"total_tax_amounts":[{"amount":1900,"taxable_amount":10000,"tax_rate":"txr_19"}],"lines":{"data":[{"id":"1","amount":10000,"tax_amounts":[{"amount":1900,"taxable_amount":10000,"tax_rate":"txr_19"}]}]}}`))
+	f.Add([]byte(`{"id":"in_basil","currency":"eur","created":1775001600,"status":"paid","total":4900,"total_taxes":[{"amount":782,"tax_behavior":"inclusive","taxable_amount":4118,"tax_rate_details":{"tax_rate":"txr_19"}}],"lines":{"data":[{"id":"1","amount":4900,"pricing":{"unit_amount_decimal":"4900"},"parent":{"subscription_item_details":{"proration":true}},"taxes":[{"amount":782,"tax_behavior":"inclusive","taxable_amount":4118,"tax_rate_details":{"tax_rate":"txr_19"}}]}]}}`))
 
 	f.Fuzz(func(t *testing.T, data []byte) {
 		rep, err := CheckJSON(data)

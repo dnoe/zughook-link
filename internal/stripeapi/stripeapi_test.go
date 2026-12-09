@@ -5,24 +5,36 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
 )
 
 func TestFetchAndTagCustomer(t *testing.T) {
-	var gotAuth, gotPath, gotBody string
+	var gotAuth, gotAPIVer, gotFetchPath, gotCustPostBody, gotTaxIDPostBody string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotAuth = r.Header.Get("Authorization")
-		gotPath = r.URL.RequestURI()
-		if r.Method == http.MethodPost {
+		gotAPIVer = r.Header.Get("Stripe-Version")
+		switch {
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/invoices/"):
+			gotFetchPath = r.URL.RequestURI()
+			_, _ = w.Write([]byte(`{"id":"in_123","total":4900}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/customers/cus_123":
+			_, _ = w.Write([]byte(`{"id":"cus_123","invoice_settings":{"custom_fields":[{"name":"Cost Center","value":"CC-42"}]}}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/customers/cus_123":
 			raw, _ := io.ReadAll(r.Body)
-			gotBody = string(raw)
-			w.WriteHeader(http.StatusOK)
+			gotCustPostBody = string(raw)
 			_, _ = w.Write([]byte(`{"id":"cus_123"}`))
-			return
+		case r.Method == http.MethodGet && r.URL.Path == "/customers/cus_123/tax_ids":
+			_, _ = w.Write([]byte(`{"data":[{"type":"us_ein","value":"94-1234567"}]}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/customers/cus_123/tax_ids":
+			raw, _ := io.ReadAll(r.Body)
+			gotTaxIDPostBody = string(raw)
+			_, _ = w.Write([]byte(`{"id":"txi_1","type":"eu_vat","value":"DE123456789"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
 		}
-		_, _ = w.Write([]byte(`{"id":"in_123","total":4900}`))
 	}))
 	defer srv.Close()
 
@@ -33,8 +45,8 @@ func TestFetchAndTagCustomer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if gotAuth != "Bearer sk_test_999" || !strings.Contains(gotPath, "/invoices/in_123?expand[]=customer") {
-		t.Fatalf("unexpected request auth=%q path=%q", gotAuth, gotPath)
+	if gotAuth != "Bearer sk_test_999" || gotAPIVer != DefaultStripeAPIVersion || !strings.Contains(gotFetchPath, "/invoices/in_123?expand[]=customer") {
+		t.Fatalf("unexpected request auth=%q ver=%q path=%q", gotAuth, gotAPIVer, gotFetchPath)
 	}
 	if !strings.Contains(string(inv), `"in_123"`) {
 		t.Fatalf("unexpected body %s", inv)
@@ -43,9 +55,78 @@ func TestFetchAndTagCustomer(t *testing.T) {
 	if err := c.TagCustomer(context.Background(), " cus_123 ", "04011000-1234512345-06", "de 123456789"); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(gotBody, "metadata%5Bzh_buyer_ref%5D=04011000-1234512345-06") ||
-		!strings.Contains(gotBody, "metadata%5Bzh_vat_id%5D=DE123456789") {
-		t.Fatalf("unexpected form body: %s", gotBody)
+	vals, _ := url.ParseQuery(gotCustPostBody)
+	if vals.Get("invoice_settings[custom_fields][0][name]") != "Cost Center" ||
+		vals.Get("invoice_settings[custom_fields][1][name]") != "Leitweg-ID" ||
+		vals.Get("invoice_settings[custom_fields][1][value]") != "04011000-1234512345-06" ||
+		vals.Get("metadata[zh_buyer_ref]") != "04011000-1234512345-06" {
+		t.Fatalf("unexpected custom_fields merge: %v", vals)
+	}
+	taxVals, _ := url.ParseQuery(gotTaxIDPostBody)
+	if taxVals.Get("type") != "eu_vat" || taxVals.Get("value") != "DE123456789" {
+		t.Fatalf("unexpected tax_ids POST body: %v", taxVals)
+	}
+}
+
+func TestTagCustomerLimitsAndEdgeCases(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/customers/cus_full4":
+			_, _ = w.Write([]byte(`{"id":"cus_full4","invoice_settings":{"custom_fields":[{"name":"A","value":"1"},{"name":"B","value":"2"},{"name":"C","value":"3"},{"name":"D","value":"4"}]}}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/customers/cus_has_po":
+			_, _ = w.Write([]byte(`{"id":"cus_has_po","invoice_settings":{"custom_fields":[{"name":"PO","value":"OLD-1"}]}}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/customers/cus_has_po":
+			raw, _ := io.ReadAll(r.Body)
+			vals, _ := url.ParseQuery(string(raw))
+			if vals.Get("invoice_settings[custom_fields][0][name]") != "PO" || vals.Get("invoice_settings[custom_fields][0][value]") != "2026-12-01" {
+				t.Errorf("expected PO in-place replacement, got %v", vals)
+			}
+			_, _ = w.Write([]byte(`{"id":"cus_has_po"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/customers/cus_has_vat/tax_ids":
+			_, _ = w.Write([]byte(`{"data":[{"type":"eu_vat","value":"DE123456789"}]}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/customers/cus_has_vat/tax_ids":
+			t.Errorf("should not POST duplicate eu_vat tax_id")
+		case r.Method == http.MethodGet && r.URL.Path == "/customers/cus_cf_err":
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = w.Write([]byte(`bad gateway`))
+		case r.Method == http.MethodPost && r.URL.Path == "/customers/cus_tax_exists/tax_ids":
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"code":"tax_id_already_exists","message":"exists"}}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/customers/cus_tax_err/tax_ids":
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"message":"invalid eu_vat"}}`))
+		default:
+			_, _ = w.Write([]byte(`{"id":"ok"}`))
+		}
+	}))
+	defer srv.Close()
+
+	c := NewClient("sk_test")
+	c.BaseURL = srv.URL
+
+	if err := c.TagCustomer(context.Background(), "cus_full4", "PO-NEW", ""); err == nil || !strings.Contains(err.Error(), "maximum is 4") {
+		t.Fatalf("expected >4 custom fields error, got %v", err)
+	}
+	if err := c.TagCustomer(context.Background(), "cus_1", strings.Repeat("X", 141), ""); err == nil || !strings.Contains(err.Error(), "140") {
+		t.Fatalf("expected >140 char buyer-ref error, got %v", err)
+	}
+	if err := c.TagCustomer(context.Background(), "cus_cf_err", "PO-1", ""); err == nil || !strings.Contains(err.Error(), "stripe api 502") {
+		t.Fatalf("expected fetchCustomerCustomFields 502 error, got %v", err)
+	}
+	if err := c.TagCustomer(context.Background(), "cus_tax_exists", "", "DE123456789"); err != nil {
+		t.Fatalf("expected tax_id_already_exists to be treated gracefully: %v", err)
+	}
+	if err := c.TagCustomer(context.Background(), "cus_tax_err", "", "DE123456789"); err == nil || !strings.Contains(err.Error(), "invalid eu_vat") {
+		t.Fatalf("expected tax_id error, got %v", err)
+	}
+	if err := c.TagCustomer(context.Background(), "cus_has_po", "2026-12-01", ""); err != nil {
+		t.Fatalf("expected in-place PO update to succeed: %v", err)
+	}
+	if err := c.TagCustomer(context.Background(), "cus_has_vat", "", "DE123456789"); err != nil {
+		t.Fatalf("expected existing VAT dedup to succeed: %v", err)
+	}
+	if err := c.TagCustomer(context.Background(), "cus_has_vat", "", "BAD!"); err == nil {
+		t.Fatalf("expected invalid VAT error")
 	}
 }
 
@@ -87,8 +168,8 @@ func TestClientDefaultsErrorsCancelAndConcurrency(t *testing.T) {
 		case "/customers/cus_rawerr":
 			w.WriteHeader(http.StatusInternalServerError)
 			_, _ = w.Write([]byte("upstream exploded"))
-		case "/customers/cus_ok":
-			_, _ = w.Write([]byte(`{"id":"cus_ok"}`))
+		default:
+			_, _ = w.Write([]byte(`{"id":"cus_ok","data":[]}`))
 		}
 	}))
 	defer srv.Close()
@@ -104,7 +185,6 @@ func TestClientDefaultsErrorsCancelAndConcurrency(t *testing.T) {
 		t.Errorf("expected raw body error, got %v", err)
 	}
 
-	// Context cancellation
 	ctxCancel, cancel := context.WithCancel(context.Background())
 	cancel()
 	if _, err := c.FetchInvoice(ctxCancel, "in_ok"); err == nil {
@@ -114,7 +194,6 @@ func TestClientDefaultsErrorsCancelAndConcurrency(t *testing.T) {
 		t.Errorf("expected error on cancelled context TagCustomer")
 	}
 
-	// Concurrent FetchInvoice & TagCustomer calls under -race
 	var wg sync.WaitGroup
 	for g := 0; g < 16; g++ {
 		wg.Add(1)

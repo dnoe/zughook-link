@@ -54,9 +54,9 @@ Replaces customer names, emails, street lines, tax IDs, Leitweg-IDs, and Stripe 
 zughook-link scrub testdata/stripe_proration_broken.json -o scrubbed.json
 ```
 
-### 3. `tag` — Write `zh_*` Metadata onto a Stripe Customer
+### 3. `tag` — Propagate `BT-10` & EU VAT ID onto a Stripe Customer
 
-Validates `Leitweg-ID` (ISO 7064 Mod 97-10 checksum) or PO reference and optional VAT ID, then updates the Stripe Customer via `STRIPE_API_KEY`.
+Validates `Leitweg-ID` (2-part or 3-part, ISO 7064 Mod 97-10 checksum) or PO reference and optional VAT ID, then updates `customer.invoice_settings.custom_fields` and creates an `eu_vat` Customer Tax ID (`POST /v1/customers/{id}/tax_ids`) via `STRIPE_API_KEY`. Unlike `customer.metadata`, Stripe automatically snapshots `invoice_settings.custom_fields` and `tax_ids` onto every future invoice webhook (`invoice.finalized` / `invoice.paid`). *Note: invoices already finalized prior to tagging are not retroactively modified.*
 
 ```bash
 STRIPE_API_KEY=sk_live_... zughook-link tag \
@@ -80,12 +80,12 @@ Without `--api-key`, `preview` hits the rate-limited `/v1/sandbox/render` endpoi
 
 | EN 16931 / German Rule | Meaning | Stripe Source Fallback Chain |
 | --- | --- | --- |
-| `BT-10` (`BR-DE-15`) | Buyer Reference / `Leitweg-ID` | `invoice.metadata.zh_buyer_ref` -> `invoice.custom_fields["Leitweg-ID"\|"PO"]` -> `customer.metadata.zh_buyer_ref` |
+| `BT-10` (`BR-DE-15`) | Buyer Reference / `Leitweg-ID` | `invoice.metadata.zh_buyer_ref` -> `invoice.custom_fields["Leitweg-ID"\|"PO"]` <- propagated from `customer.invoice_settings.custom_fields` |
 | `BG-6` (`BR-DE-2`) | Seller Contact | Tenant profile defaults (`seller_contact_name`, `seller_phone`, `seller_email`) |
-| `BG-17` (`BR-DE-1`) | Payment Means | UNTDID 4461 `58` (SEPA + IBAN) or `48` (Card settled when `paid == true`) |
-| `BT-48` | Buyer VAT ID | `invoice.customer_tax_ids[0]` -> `customer.metadata.zh_vat_id` |
-| `BG-26` (`BT-134`/`135`) | Line Billing Period | `lines.data[i].period.start` / `.end` (Unix UTC) |
-| `BT-72` | Delivery / Supply Date | `invoice.period_end` -> `invoice.status_transitions.finalized_at` |
+| `BG-17..BG-19` (`BR-DE-1`) | Payment Means | Real Stripe payment method (`48` card last4, `59` SEPA debit mandate, `58`/`30` transfer IBAN, `1` neutral) |
+| `BT-48` | Buyer VAT ID | `invoice.customer_tax_ids[type=="eu_vat"]` <- propagated from Customer Tax ID (`eu_vat`) |
+| `BG-26` (`BT-134`/`135`) | Line Billing Period | `lines.data[i].period.start` / `.end` (inclusive day-end formatted in tenant timezone) |
+| `BG-14` / `BT-72` | Billing Period / Supply Date | Header `BG-14` from min/max line periods, or `BT-72` finalized date when no line periods exist |
 
 ## Testing & Quality
 

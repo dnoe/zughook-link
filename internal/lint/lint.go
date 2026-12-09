@@ -1,10 +1,12 @@
 package lint
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"math"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -41,38 +43,40 @@ type Report struct {
 	Findings        []Finding `json:"findings"`
 }
 
-// StripeInvoice represents the subset of Stripe Invoice JSON needed for EN 16931 checks.
+// StripeInvoice represents the subset of Stripe Invoice JSON (legacy & 2025-03-31.basil+) needed for EN 16931 checks.
 type StripeInvoice struct {
-	ID                   string            `json:"id"`
-	Number               string            `json:"number"`
-	Currency             string            `json:"currency"`
-	Created              int64             `json:"created"`
-	DueDate              int64             `json:"due_date"`
-	PeriodStart          int64             `json:"period_start"`
-	PeriodEnd            int64             `json:"period_end"`
-	Status               string            `json:"status"`
-	Paid                 bool              `json:"paid"`
-	Subtotal             int64             `json:"subtotal"`
-	SubtotalExcludingTax *int64            `json:"subtotal_excluding_tax"`
-	Tax                  *int64            `json:"tax"`
-	Total                int64             `json:"total"`
-	TotalExcludingTax    *int64            `json:"total_excluding_tax"`
-	AmountPaid           int64             `json:"amount_paid"`
-	AmountRemaining      int64             `json:"amount_remaining"`
-	InvoicePDF           string            `json:"invoice_pdf"`
-	Metadata             map[string]string `json:"metadata"`
-	CustomFields         []CustomField     `json:"custom_fields"`
-	CustomerRaw          json.RawMessage   `json:"customer"`
-	CustomerName         string            `json:"customer_name"`
-	CustomerEmail        string            `json:"customer_email"`
-	CustomerPhone        string            `json:"customer_phone"`
-	CustomerAddress      *Address          `json:"customer_address"`
-	CustomerTaxIDs       []TaxID           `json:"customer_tax_ids"`
+	ID                   string             `json:"id"`
+	Number               string             `json:"number"`
+	Currency             string             `json:"currency"`
+	Created              int64              `json:"created"`
+	DueDate              int64              `json:"due_date"`
+	PeriodStart          int64              `json:"period_start"`
+	PeriodEnd            int64              `json:"period_end"`
+	Status               string             `json:"status"`
+	Paid                 bool               `json:"paid"`
+	CollectionMethod     string             `json:"collection_method"`
+	Subtotal             int64              `json:"subtotal"`
+	SubtotalExcludingTax *int64             `json:"subtotal_excluding_tax"`
+	Tax                  *int64             `json:"tax"`
+	Total                int64              `json:"total"`
+	TotalExcludingTax    *int64             `json:"total_excluding_tax"`
+	AmountPaid           int64              `json:"amount_paid"`
+	AmountRemaining      *int64             `json:"amount_remaining"`
+	InvoicePDF           string             `json:"invoice_pdf"`
+	Metadata             map[string]string  `json:"metadata"`
+	CustomFields         []CustomField      `json:"custom_fields"`
+	CustomerRaw          json.RawMessage    `json:"customer"`
+	CustomerName         string             `json:"customer_name"`
+	CustomerEmail        string             `json:"customer_email"`
+	CustomerPhone        string             `json:"customer_phone"`
+	CustomerAddress      *Address           `json:"customer_address"`
+	CustomerTaxIDs       []TaxID            `json:"customer_tax_ids"`
 	StatusTransitions    *StatusTransitions `json:"status_transitions"`
-	TotalTaxAmounts      []TaxAmount       `json:"total_tax_amounts"`
-	TotalDiscountAmounts []DiscountAmount  `json:"total_discount_amounts"`
-	Lines                LinesWrapper      `json:"lines"`
-	SellerProfile        *SellerProfile    `json:"seller_profile,omitempty"`
+	TotalTaxAmounts      []TaxAmount        `json:"total_tax_amounts"`
+	TotalTaxes           []BasilTaxEntry    `json:"total_taxes"`
+	TotalDiscountAmounts []DiscountAmount   `json:"total_discount_amounts"`
+	Lines                LinesWrapper       `json:"lines"`
+	SellerProfile        *SellerProfile     `json:"seller_profile,omitempty"`
 }
 
 type CustomField struct {
@@ -99,19 +103,72 @@ type StatusTransitions struct {
 	PaidAt      int64 `json:"paid_at"`
 }
 
+// TaxRateRef decodes either an unexpanded Stripe tax rate ID ("txr_..."), an expanded object, or null.
+type TaxRateRef struct {
+	ID       string
+	Expanded *TaxRate
+}
+
+func (r TaxRateRef) MarshalJSON() ([]byte, error) {
+	if r.Expanded != nil {
+		return json.Marshal(r.Expanded)
+	}
+	if r.ID != "" {
+		return json.Marshal(r.ID)
+	}
+	return []byte("null"), nil
+}
+
+func (r *TaxRateRef) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		*r = TaxRateRef{}
+		return nil
+	}
+	if trimmed[0] == '"' {
+		var id string
+		if err := json.Unmarshal(trimmed, &id); err != nil {
+			return err
+		}
+		*r = TaxRateRef{ID: strings.TrimSpace(id)}
+		return nil
+	}
+	if trimmed[0] == '{' {
+		var tr TaxRate
+		if err := json.Unmarshal(trimmed, &tr); err != nil {
+			return err
+		}
+		*r = TaxRateRef{ID: strings.TrimSpace(tr.ID), Expanded: &tr}
+		return nil
+	}
+	return fmt.Errorf("expected tax_rate string or object, got %s", string(trimmed))
+}
+
 type TaxAmount struct {
-	Amount    int64    `json:"amount"`
-	Inclusive bool     `json:"inclusive"`
-	TaxRate   *TaxRate `json:"tax_rate"`
+	Amount           int64      `json:"amount"`
+	Inclusive        bool       `json:"inclusive"`
+	TaxableAmount    *int64     `json:"taxable_amount"`
+	TaxRate          TaxRateRef `json:"tax_rate"`
+	TaxabilityReason string     `json:"taxability_reason"`
+}
+
+type BasilTaxEntry struct {
+	Amount           int64  `json:"amount"`
+	TaxBehavior      string `json:"tax_behavior"`
+	TaxableAmount    *int64 `json:"taxable_amount"`
 	TaxabilityReason string `json:"taxability_reason"`
+	Type             string `json:"type"`
+	TaxRateDetails   *struct {
+		TaxRate TaxRateRef `json:"tax_rate"`
+	} `json:"tax_rate_details"`
 }
 
 type TaxRate struct {
-	ID            string  `json:"id"`
-	Percentage    float64 `json:"percentage"`
-	Inclusive     bool    `json:"inclusive"`
-	DisplayName   string  `json:"display_name"`
-	Country       string  `json:"country"`
+	ID          string  `json:"id"`
+	Percentage  float64 `json:"percentage"`
+	Inclusive   bool    `json:"inclusive"`
+	DisplayName string  `json:"display_name"`
+	Country     string  `json:"country"`
 }
 
 type DiscountAmount struct {
@@ -121,6 +178,24 @@ type DiscountAmount struct {
 
 type LinesWrapper struct {
 	Data []InvoiceLine `json:"data"`
+}
+
+type LinePricing struct {
+	Type              string `json:"type"`
+	UnitAmountDecimal string `json:"unit_amount_decimal"`
+	PriceDetails      *struct {
+		Price string `json:"price"`
+	} `json:"price_details"`
+}
+
+type LineParent struct {
+	Type                    string `json:"type"`
+	SubscriptionItemDetails *struct {
+		Proration bool `json:"proration"`
+	} `json:"subscription_item_details"`
+	InvoiceItemDetails *struct {
+		Proration bool `json:"proration"`
+	} `json:"invoice_item_details"`
 }
 
 type InvoiceLine struct {
@@ -133,7 +208,10 @@ type InvoiceLine struct {
 	Currency    string            `json:"currency"`
 	Period      *Period           `json:"period"`
 	Price       *Price            `json:"price"`
+	Pricing     *LinePricing      `json:"pricing"`
+	Parent      *LineParent       `json:"parent"`
 	TaxAmounts  []TaxAmount       `json:"tax_amounts"`
+	Taxes       []BasilTaxEntry   `json:"taxes"`
 	TaxRates    []TaxRate         `json:"tax_rates"`
 	Discounts   []DiscountAmount  `json:"discount_amounts"`
 	Metadata    map[string]string `json:"metadata"`
@@ -145,40 +223,45 @@ type Period struct {
 }
 
 type Price struct {
-	ID          string  `json:"id"`
-	UnitAmount  int64   `json:"unit_amount"`
-	TaxBehavior string  `json:"tax_behavior"`
-	Currency    string  `json:"currency"`
-	ProductName string  `json:"product_name,omitempty"`
+	ID          string `json:"id"`
+	UnitAmount  int64  `json:"unit_amount"`
+	TaxBehavior string `json:"tax_behavior"`
+	Currency    string `json:"currency"`
+	ProductName string `json:"product_name,omitempty"`
 }
 
 // SellerProfile overrides optional seller defaults when supplied inline.
 type SellerProfile struct {
-	LegalName   string `json:"legal_name,omitempty"`
-	ContactName string `json:"seller_contact_name"`
-	Phone       string `json:"seller_phone"`
-	Email       string `json:"seller_email"`
-	IBAN        string `json:"seller_iban,omitempty"`
-	VATID       string `json:"seller_vat_id,omitempty"`
-	TaxNumber   string `json:"seller_tax_number,omitempty"`
-	Country     string `json:"country,omitempty"`
+	LegalName        string `json:"legal_name,omitempty"`
+	ContactName      string `json:"seller_contact_name"`
+	Phone            string `json:"seller_phone"`
+	Email            string `json:"seller_email"`
+	IBAN             string `json:"seller_iban,omitempty"`
+	VATID            string `json:"seller_vat_id,omitempty"`
+	TaxNumber        string `json:"seller_tax_number,omitempty"`
+	Country          string `json:"country,omitempty"`
+	Kleinunternehmer bool   `json:"kleinunternehmer,omitempty"`
 }
 
 type expandedCustomer struct {
-	ID       string            `json:"id"`
-	Name     string            `json:"name"`
-	Email    string            `json:"email"`
-	Phone    string            `json:"phone"`
-	Address  *Address          `json:"address"`
-	Metadata map[string]string `json:"metadata"`
-	TaxIDs   struct {
+	ID              string            `json:"id"`
+	Name            string            `json:"name"`
+	Email           string            `json:"email"`
+	Phone           string            `json:"phone"`
+	Address         *Address          `json:"address"`
+	Metadata        map[string]string `json:"metadata"`
+	InvoiceSettings *struct {
+		CustomFields []CustomField `json:"custom_fields"`
+	} `json:"invoice_settings"`
+	TaxIDs struct {
 		Data []TaxID `json:"data"`
 	} `json:"tax_ids"`
 }
 
 var (
-	leitwegShapeRe = regexp.MustCompile(`^\d{2,12}-[0-9A-Za-z]{1,30}-\d{2}$`)
-	dashedDigitsRe = regexp.MustCompile(`^\d+-[0-9A-Za-z-]+-\d+$`)
+	leitweg3PartRe = regexp.MustCompile(`^\d{2,12}-[0-9A-Za-z]{1,30}-\d{2}$`)
+	leitweg2PartRe = regexp.MustCompile(`^\d{2,12}-\d{2}$`)
+	isoDateRe      = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 	vatIDRe        = regexp.MustCompile(`^[A-Z]{2}[0-9A-Za-z+*]{2,14}$`)
 	euCountries    = map[string]bool{
 		"AT": true, "BE": true, "BG": true, "CY": true, "CZ": true,
@@ -190,14 +273,36 @@ var (
 	}
 )
 
-// ValidateLeitwegID checks structural syntax and ISO 7064 Mod 97-10 check digits.
+var standardVATRatesBps = []int64{
+	0, 400, 500, 550, 600, 700, 800, 810, 900, 1000, 1070, 1200, 1300, 1400,
+	1500, 1600, 1700, 1800, 1900, 2000, 2100, 2200, 2300, 2400, 2500, 2550, 2700,
+}
+
+// IsLeitwegID reports whether s matches a 2-part or 3-part Leitweg-ID shape (excluding ISO YYYY-MM-DD dates).
+func IsLeitwegID(s string) bool {
+	s = strings.TrimSpace(s)
+	if s == "" || isoDateRe.MatchString(s) {
+		return false
+	}
+	return leitweg3PartRe.MatchString(s) || leitweg2PartRe.MatchString(s)
+}
+
+// ValidateVATID validates EU/ISO VAT ID format.
+func ValidateVATID(raw string) error {
+	clean := strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(raw), " ", ""))
+	if !vatIDRe.MatchString(clean) {
+		return fmt.Errorf("VAT ID %q does not match EU/ISO VAT format (e.g. DE123456789)", raw)
+	}
+	return nil
+}
+
+// ValidateLeitwegID checks structural syntax (2-part or 3-part) and ISO 7064 Mod 97-10 check digits.
 func ValidateLeitwegID(s string) error {
 	s = strings.TrimSpace(s)
-	if !leitwegShapeRe.MatchString(s) {
-		return fmt.Errorf("must match <2-12 digits>-<1-30 alnum>-<2 check digits>, got %q", s)
+	if !leitweg3PartRe.MatchString(s) && !leitweg2PartRe.MatchString(s) {
+		return fmt.Errorf("must match <2-12 digits>-[<1-30 alnum>-]<2 check digits>, got %q", s)
 	}
-	parts := strings.Split(s, "-")
-	raw := parts[0] + parts[1] + parts[2]
+	raw := strings.ReplaceAll(s, "-", "")
 	if mod97Alnum(raw) != 1 {
 		return fmt.Errorf("invalid ISO 7064 Mod 97-10 check digit in Leitweg-ID %q", s)
 	}
@@ -221,6 +326,80 @@ func mod97Alnum(s string) int {
 	return rem
 }
 
+func normalizeStripeInvoice(inv *StripeInvoice) {
+	if !inv.Paid {
+		if strings.EqualFold(strings.TrimSpace(inv.Status), "paid") ||
+			(inv.AmountRemaining != nil && *inv.AmountRemaining == 0 && inv.AmountPaid > 0) {
+			inv.Paid = true
+		}
+	}
+	if len(inv.TotalTaxAmounts) == 0 && len(inv.TotalTaxes) > 0 {
+		for _, bt := range inv.TotalTaxes {
+			ta := TaxAmount{
+				Amount:           bt.Amount,
+				Inclusive:        strings.EqualFold(bt.TaxBehavior, "inclusive"),
+				TaxableAmount:    bt.TaxableAmount,
+				TaxabilityReason: bt.TaxabilityReason,
+			}
+			if bt.TaxRateDetails != nil {
+				ta.TaxRate = bt.TaxRateDetails.TaxRate
+			}
+			inv.TotalTaxAmounts = append(inv.TotalTaxAmounts, ta)
+		}
+	}
+	if inv.Tax == nil && len(inv.TotalTaxAmounts) > 0 {
+		var sum int64
+		for _, ta := range inv.TotalTaxAmounts {
+			sum += ta.Amount
+		}
+		inv.Tax = &sum
+	}
+	for i := range inv.Lines.Data {
+		l := &inv.Lines.Data[i]
+		if len(l.TaxAmounts) == 0 && len(l.Taxes) > 0 {
+			for _, bt := range l.Taxes {
+				ta := TaxAmount{
+					Amount:           bt.Amount,
+					Inclusive:        strings.EqualFold(bt.TaxBehavior, "inclusive"),
+					TaxableAmount:    bt.TaxableAmount,
+					TaxabilityReason: bt.TaxabilityReason,
+				}
+				if bt.TaxRateDetails != nil {
+					ta.TaxRate = bt.TaxRateDetails.TaxRate
+				}
+				l.TaxAmounts = append(l.TaxAmounts, ta)
+			}
+		}
+		if !l.Proration && l.Parent != nil {
+			if l.Parent.SubscriptionItemDetails != nil && l.Parent.SubscriptionItemDetails.Proration {
+				l.Proration = true
+			}
+			if l.Parent.InvoiceItemDetails != nil && l.Parent.InvoiceItemDetails.Proration {
+				l.Proration = true
+			}
+		}
+		if l.Price == nil && l.Pricing != nil {
+			p := &Price{}
+			if l.Pricing.PriceDetails != nil {
+				p.ID = l.Pricing.PriceDetails.Price
+			}
+			if dec := strings.TrimSpace(l.Pricing.UnitAmountDecimal); dec != "" {
+				if f, err := strconv.ParseFloat(dec, 64); err == nil {
+					p.UnitAmount = int64(math.Round(f))
+				}
+			}
+			if len(l.TaxAmounts) > 0 {
+				if l.TaxAmounts[0].Inclusive {
+					p.TaxBehavior = "inclusive"
+				} else if l.Taxes != nil && l.Taxes[0].TaxBehavior != "" {
+					p.TaxBehavior = l.Taxes[0].TaxBehavior
+				}
+			}
+			l.Price = p
+		}
+	}
+}
+
 // CheckJSON parses raw Stripe Invoice JSON and runs 14 deterministic EN 16931 / BR-DE checks.
 func CheckJSON(data []byte) (*Report, error) {
 	var inv StripeInvoice
@@ -232,6 +411,8 @@ func CheckJSON(data []byte) (*Report, error) {
 
 // CheckInvoice runs 14 deterministic EN 16931 / BR-DE readiness checks against a parsed StripeInvoice.
 func CheckInvoice(inv *StripeInvoice) *Report {
+	normalizeStripeInvoice(inv)
+
 	cust, custID := parseExpandedCustomer(inv.CustomerRaw)
 	if inv.CustomerName == "" && cust != nil {
 		inv.CustomerName = cust.Name
@@ -296,20 +477,26 @@ func CheckInvoice(inv *StripeInvoice) *Report {
 		})
 	}
 
-	// 4. BR-DE-15 / BT-10: Buyer Reference (Leitweg-ID or PO) fallback chain
-	buyerRef, buyerRefSource := resolveBuyerRef(inv, cust)
+	// 4. BR-DE-15 / BT-10: Buyer Reference (does NOT count customer.metadata toward readiness)
+	buyerRef, buyerRefSource, custMetaOnlyRef := resolveBuyerRef(inv, cust)
 	rep.BuyerRef = buyerRef
 	rep.BuyerRefSource = buyerRefSource
 	if buyerRef == "" {
+		msg := "Missing Buyer Reference (BT-10 / Leitweg-ID or PO #). Checked invoice.metadata.zh_buyer_ref and custom_fields[Leitweg-ID|PO]."
+		suggestedVal := "04011000-1234512345-06"
+		if custMetaOnlyRef != "" {
+			msg = fmt.Sprintf("Found %q in customer.metadata.zh_buyer_ref, which Stripe does not copy onto webhook payloads — run `zughook-link tag`.", custMetaOnlyRef)
+			suggestedVal = custMetaOnlyRef
+		}
 		rep.Findings = append(rep.Findings, Finding{
 			RuleID:     "BR-DE-15",
 			Term:       "BT-10",
 			Severity:   SeverityError,
 			Field:      "metadata.zh_buyer_ref",
-			Message:    "Missing Buyer Reference (BT-10 / Leitweg-ID or PO #). Checked invoice.metadata.zh_buyer_ref, custom_fields[Leitweg-ID|PO], and customer.metadata.zh_buyer_ref.",
-			FixCommand: fmt.Sprintf(`stripe customers update %s -d "metadata[zh_buyer_ref]=04011000-1234512345-06"`, cusArg),
+			Message:    msg,
+			FixCommand: fmt.Sprintf(`zughook-link tag --customer %s --buyer-ref %s`, cusArg, suggestedVal),
 		})
-	} else if dashedDigitsRe.MatchString(buyerRef) {
+	} else if strings.Contains(strings.ToLower(buyerRefSource), "leitweg") || IsLeitwegID(buyerRef) {
 		if err := ValidateLeitwegID(buyerRef); err != nil {
 			rep.Findings = append(rep.Findings, Finding{
 				RuleID:     "BR-DE-15",
@@ -317,20 +504,20 @@ func CheckInvoice(inv *StripeInvoice) *Report {
 				Severity:   SeverityError,
 				Field:      buyerRefSource,
 				Message:    fmt.Sprintf("Leitweg-ID failed validation: %v", err),
-				FixCommand: fmt.Sprintf(`stripe customers update %s -d "metadata[zh_buyer_ref]=04011000-1234512345-06"`, cusArg),
+				FixCommand: fmt.Sprintf(`zughook-link tag --customer %s --buyer-ref 04011000-1234512345-06`, cusArg),
 			})
 		}
 	}
 
 	// 5. BR-DE-1 / BG-17: Payment Means
-	if !inv.Paid {
+	if !inv.Paid && !strings.EqualFold(inv.CollectionMethod, "charge_automatically") {
 		if inv.SellerProfile != nil && strings.TrimSpace(inv.SellerProfile.IBAN) == "" {
 			rep.Findings = append(rep.Findings, Finding{
 				RuleID:   "BR-DE-1",
 				Term:     "BG-17",
 				Severity: SeverityError,
 				Field:    "seller_profile.seller_iban",
-				Message:  "Unpaid invoice requires Seller IBAN (UNTDID 4461 code 58) in zughook tenant seller_profile.",
+				Message:  "Unpaid send_invoice invoice requires Seller IBAN (UNTDID 4461 code 58) in zughook tenant seller_profile.",
 			})
 		}
 	}
@@ -406,15 +593,15 @@ func CheckInvoice(inv *StripeInvoice) *Report {
 		})
 	}
 
-	// 10. BR-10-POST / BT-52 & BT-53: Buyer City and Postal Code
-	if inv.CustomerAddress == nil || strings.TrimSpace(inv.CustomerAddress.PostalCode) == "" || strings.TrimSpace(inv.CustomerAddress.City) == "" {
+	// 10. BR-10-POST / BT-50, BT-52 & BT-53: Buyer Address
+	if inv.CustomerAddress == nil || strings.TrimSpace(inv.CustomerAddress.Line1) == "" || strings.TrimSpace(inv.CustomerAddress.PostalCode) == "" || strings.TrimSpace(inv.CustomerAddress.City) == "" {
 		rep.Findings = append(rep.Findings, Finding{
 			RuleID:     "BR-10-POST",
-			Term:       "BT-52/BT-53",
+			Term:       "BT-50/BT-52/BT-53",
 			Severity:   SeverityError,
 			Field:      "customer_address",
-			Message:    "Missing buyer postal_code (BT-53) or city (BT-52) required for XRechnung DE/EU postal addresses (BR-DE-11).",
-			FixCommand: fmt.Sprintf(`stripe customers update %s -d "address[postal_code]=10115" -d "address[city]=Berlin"`, cusArg),
+			Message:    "Missing buyer address line1, postal_code, or city (BT-50/BT-52/BT-53 / BR-DE-11).",
+			FixCommand: fmt.Sprintf(`stripe customers update %s -d "address[line1]=Musterstr. 1" -d "address[postal_code]=10115" -d "address[city]=Berlin"`, cusArg),
 		})
 	}
 
@@ -492,18 +679,18 @@ func CheckInvoice(inv *StripeInvoice) *Report {
 		})
 	}
 
-	// 14. BT-48 / BR-AE-02: Buyer VAT ID & Reverse Charge consistency
-	buyerVAT := resolveBuyerVAT(inv, cust)
+	// 14. BT-48 / BR-AE-02: Buyer EU VAT ID & Reverse Charge consistency (EU VAT only!)
+	buyerVAT, custMetaOnlyVAT := resolveBuyerVAT(inv, cust)
 	if buyerVAT != "" {
 		cleanVAT := strings.ToUpper(strings.ReplaceAll(buyerVAT, " ", ""))
-		if !vatIDRe.MatchString(cleanVAT) {
+		if err := ValidateVATID(cleanVAT); err != nil {
 			rep.Findings = append(rep.Findings, Finding{
 				RuleID:     "BT-48",
 				Term:       "BT-48",
 				Severity:   SeverityError,
 				Field:      "customer_tax_ids",
-				Message:    fmt.Sprintf("Buyer VAT ID %q does not match EU/ISO VAT format (e.g. DE123456789).", buyerVAT),
-				FixCommand: fmt.Sprintf(`stripe customers update %s -d "metadata[zh_vat_id]=DE123456789"`, cusArg),
+				Message:    err.Error(),
+				FixCommand: fmt.Sprintf(`zughook-link tag --customer %s --vat-id DE123456789`, cusArg),
 			})
 		}
 	} else {
@@ -515,14 +702,26 @@ func CheckInvoice(inv *StripeInvoice) *Report {
 		if inv.Tax != nil {
 			taxVal = *inv.Tax
 		}
-		if buyerCountry != "" && buyerCountry != sellerCountry && euCountries[buyerCountry] && taxVal == 0 && inv.Total > 0 {
+		explicitCat := ""
+		if inv.Metadata != nil {
+			explicitCat = strings.ToUpper(strings.TrimSpace(inv.Metadata["zh_tax_category"]))
+		}
+		// Non-EU -> category O (not subject to EU VAT); only EU cross-border needs buyer EU VAT for AE.
+		if buyerCountry != "" && buyerCountry != sellerCountry && euCountries[buyerCountry] && taxVal == 0 && inv.Total > 0 &&
+			(explicitCat == "" || explicitCat == "AE") && (inv.SellerProfile == nil || !inv.SellerProfile.Kleinunternehmer) {
+			msg := fmt.Sprintf("Zero-VAT cross-border EU B2B invoice (%s -> %s) requires Buyer EU VAT ID (BT-48) for Reverse Charge.", sellerCountry, buyerCountry)
+			suggested := fmt.Sprintf("%s123456789", buyerCountry)
+			if custMetaOnlyVAT != "" {
+				msg = fmt.Sprintf("Buyer VAT ID %q found in customer.metadata, which Stripe does not copy onto webhook payloads — run `zughook-link tag --vat-id`.", custMetaOnlyVAT)
+				suggested = custMetaOnlyVAT
+			}
 			rep.Findings = append(rep.Findings, Finding{
 				RuleID:     "BR-AE-02",
 				Term:       "BT-48",
 				Severity:   SeverityError,
 				Field:      "customer_tax_ids",
-				Message:    fmt.Sprintf("Zero-VAT cross-border EU B2B invoice (%s -> %s) requires Buyer VAT ID (BT-48) for §13b UStG Reverse Charge.", sellerCountry, buyerCountry),
-				FixCommand: fmt.Sprintf(`stripe customers update %s -d "metadata[zh_vat_id]=%s123456789"`, cusArg, buyerCountry),
+				Message:    msg,
+				FixCommand: fmt.Sprintf(`zughook-link tag --customer %s --vat-id %s`, cusArg, suggested),
 			})
 		}
 	}
@@ -553,45 +752,94 @@ func parseExpandedCustomer(raw json.RawMessage) (*expandedCustomer, string) {
 	return nil, ""
 }
 
-func resolveBuyerRef(inv *StripeInvoice, cust *expandedCustomer) (string, string) {
+func resolveBuyerRef(inv *StripeInvoice, cust *expandedCustomer) (val, source, custMetaOnly string) {
 	if inv.Metadata != nil {
 		if v := strings.TrimSpace(inv.Metadata["zh_buyer_ref"]); v != "" {
-			return v, "invoice.metadata.zh_buyer_ref"
+			return v, "invoice.metadata.zh_buyer_ref", ""
 		}
 	}
 	for _, cf := range inv.CustomFields {
 		name := strings.ToLower(strings.TrimSpace(cf.Name))
 		if name == "leitweg-id" || name == "leitweg_id" || name == "po" || name == "bestellnummer" || name == "buyer_reference" {
 			if v := strings.TrimSpace(cf.Value); v != "" {
-				return v, "invoice.custom_fields"
+				return v, "invoice.custom_fields." + name, ""
+			}
+		}
+	}
+	if cust != nil && cust.InvoiceSettings != nil {
+		for _, cf := range cust.InvoiceSettings.CustomFields {
+			name := strings.ToLower(strings.TrimSpace(cf.Name))
+			if name == "leitweg-id" || name == "leitweg_id" || name == "po" || name == "bestellnummer" || name == "buyer_reference" {
+				if v := strings.TrimSpace(cf.Value); v != "" {
+					return v, "customer.invoice_settings.custom_fields." + name, ""
+				}
 			}
 		}
 	}
 	if cust != nil && cust.Metadata != nil {
 		if v := strings.TrimSpace(cust.Metadata["zh_buyer_ref"]); v != "" {
-			return v, "customer.metadata.zh_buyer_ref"
+			return "", "", v
+		}
+	}
+	return "", "", ""
+}
+
+func resolveBuyerVAT(inv *StripeInvoice, cust *expandedCustomer) (euVAT, custMetaOnly string) {
+	for _, tid := range inv.CustomerTaxIDs {
+		v := strings.TrimSpace(tid.Value)
+		if v == "" {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(tid.Type), "eu_vat") {
+			return strings.ToUpper(strings.ReplaceAll(v, " ", "")), ""
+		}
+	}
+	if inv.Metadata != nil {
+		if v := strings.TrimSpace(inv.Metadata["zh_vat_id"]); v != "" {
+			return strings.ToUpper(strings.ReplaceAll(v, " ", "")), ""
+		}
+	}
+	if cust != nil && cust.Metadata != nil {
+		if v := strings.TrimSpace(cust.Metadata["zh_vat_id"]); v != "" {
+			return "", strings.ToUpper(strings.ReplaceAll(v, " ", ""))
 		}
 	}
 	return "", ""
 }
 
-func resolveBuyerVAT(inv *StripeInvoice, cust *expandedCustomer) string {
-	for _, tid := range inv.CustomerTaxIDs {
-		if strings.TrimSpace(tid.Value) != "" {
-			return strings.TrimSpace(tid.Value)
+func deriveRateBps(amount int64, taxableAmount *int64, inclusive bool) (int64, bool) {
+	if taxableAmount == nil {
+		return 0, false
+	}
+	base := *taxableAmount
+	if base < 0 {
+		base = -base
+	}
+	absAmt := amount
+	if absAmt < 0 {
+		absAmt = -absAmt
+	}
+	if absAmt == 0 {
+		return 0, true
+	}
+	if base == 0 {
+		return 0, false
+	}
+	cand := roundDivHalfUp(absAmt*10000, base)
+	for _, k := range standardVATRatesBps {
+		if cand == k || cand == k-1 || cand == k+1 {
+			return k, true
 		}
 	}
-	if inv.Metadata != nil {
-		if v := strings.TrimSpace(inv.Metadata["zh_vat_id"]); v != "" {
-			return v
+	if inclusive && base > absAmt {
+		cand2 := roundDivHalfUp(absAmt*10000, base-absAmt)
+		for _, k := range standardVATRatesBps {
+			if cand2 == k || cand2 == k-1 || cand2 == k+1 {
+				return k, true
+			}
 		}
 	}
-	if cust != nil && cust.Metadata != nil {
-		if v := strings.TrimSpace(cust.Metadata["zh_vat_id"]); v != "" {
-			return v
-		}
-	}
-	return ""
+	return cand, true
 }
 
 // detectRoundingDrift checks whether Stripe's invoice.tax differs from category-level round(taxableBasis * rate).
@@ -614,24 +862,35 @@ func detectRoundingDrift(inv *StripeInvoice) int64 {
 		if ta.Inclusive {
 			totalInclusive = true
 		}
-		if ta.TaxRate != nil && ta.TaxRate.Percentage > 0 {
-			rateBps = int64(math.Round(ta.TaxRate.Percentage * 100))
+		if ta.TaxRate.Expanded != nil && ta.TaxRate.Expanded.Percentage > 0 {
+			rateBps = int64(math.Round(ta.TaxRate.Expanded.Percentage * 100))
+		} else if rateBps == 0 {
+			if d, ok := deriveRateBps(ta.Amount, ta.TaxableAmount, ta.Inclusive); ok && d > 0 {
+				rateBps = d
+			}
 		}
 	}
 	if !totalInclusive || rateBps == 0 {
 		return 0
 	}
 
-	// Derive net basis from gross total as EN 16931 category math checks round(basis * rate).
-	// Compute per-line net sum using half-up division.
 	var netSum int64
 	for _, l := range inv.Lines.Data {
 		lineRate := rateBps
 		if len(l.TaxRates) > 0 && l.TaxRates[0].Percentage > 0 {
 			lineRate = int64(math.Round(l.TaxRates[0].Percentage * 100))
+		} else if len(l.TaxAmounts) > 0 {
+			ta := l.TaxAmounts[0]
+			if ta.TaxRate.Expanded != nil && ta.TaxRate.Expanded.Percentage > 0 {
+				lineRate = int64(math.Round(ta.TaxRate.Expanded.Percentage * 100))
+			} else if d, ok := deriveRateBps(ta.Amount, ta.TaxableAmount, ta.Inclusive); ok && d > 0 {
+				lineRate = d
+			}
 		}
 		if l.Price != nil && l.Price.TaxBehavior == "exclusive" {
 			netSum += l.Amount
+		} else if l.AmountExTax != nil {
+			netSum += *l.AmountExTax
 		} else {
 			netSum += roundDivHalfUp(l.Amount*10000, 10000+lineRate)
 		}

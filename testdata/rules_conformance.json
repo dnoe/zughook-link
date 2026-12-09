@@ -1,0 +1,227 @@
+[
+  {
+    "name": "ready_legacy_taxed",
+    "invoice": {
+      "id": "in_conf_01",
+      "number": "INV-C-01",
+      "currency": "eur",
+      "created": 1775001600,
+      "period_end": 1777593600,
+      "paid": true,
+      "total": 11900,
+      "tax": 1900,
+      "customer": "cus_c1",
+      "customer_name": "Kunde GmbH",
+      "customer_email": "ap@kunde.de",
+      "customer_address": {"line1": "Hauptstr. 1", "city": "Berlin", "postal_code": "10115", "country": "DE"},
+      "metadata": {"zh_buyer_ref": "04011000-1234512345-06"},
+      "total_tax_amounts": [{"amount": 1900, "taxable_amount": 10000, "tax_rate": "txr_19"}],
+      "lines": {"data": [{"id": "il_1", "amount": 10000, "amount_excluding_tax": 10000, "quantity": 1, "tax_amounts": [{"amount": 1900, "taxable_amount": 10000, "tax_rate": "txr_19"}]}]}
+    },
+    "expected_error_rules": [],
+    "expected_all_rules": []
+  },
+  {
+    "name": "ready_basil_2025_03_31",
+    "invoice": {
+      "id": "in_conf_02",
+      "number": "INV-C-02",
+      "currency": "eur",
+      "created": 1775001600,
+      "period_end": 1777593600,
+      "status": "paid",
+      "total": 4900,
+      "amount_paid": 4900,
+      "amount_remaining": 0,
+      "customer": "cus_c2",
+      "customer_name": "Elbe GmbH",
+      "customer_email": "ap@elbe.de",
+      "customer_address": {"line1": "Wall 2", "city": "Hamburg", "postal_code": "20354", "country": "DE"},
+      "custom_fields": [{"name": "Leitweg-ID", "value": "04011000-45"}],
+      "total_taxes": [{"type": "tax_rate_details", "amount": 782, "tax_behavior": "inclusive", "taxable_amount": 4118, "tax_rate_details": {"tax_rate": "txr_19"}}],
+      "lines": {"data": [{"id": "il_2", "amount": 4900, "quantity": 1, "pricing": {"unit_amount_decimal": "4900"}, "taxes": [{"type": "tax_rate_details", "amount": 782, "tax_behavior": "inclusive", "taxable_amount": 4118, "tax_rate_details": {"tax_rate": "txr_19"}}]}]}
+    },
+    "expected_error_rules": [],
+    "expected_all_rules": []
+  },
+  {
+    "name": "date_like_po_not_treated_as_invalid_leitweg",
+    "invoice": {
+      "id": "in_conf_03",
+      "number": "INV-C-03",
+      "currency": "eur",
+      "created": 1775001600,
+      "period_end": 1777593600,
+      "paid": true,
+      "total": 11900,
+      "tax": 1900,
+      "customer": "cus_c3",
+      "customer_name": "Termin GmbH",
+      "customer_email": "ap@termin.de",
+      "customer_address": {"line1": "Weg 3", "city": "Köln", "postal_code": "50667", "country": "DE"},
+      "custom_fields": [{"name": "PO", "value": "2026-12-01"}],
+      "total_tax_amounts": [{"amount": 1900, "taxable_amount": 10000, "tax_rate": "txr_19"}],
+      "lines": {"data": [{"id": "il_3", "amount": 10000, "amount_excluding_tax": 10000, "quantity": 1, "tax_amounts": [{"amount": 1900, "taxable_amount": 10000, "tax_rate": "txr_19"}]}]}
+    },
+    "expected_error_rules": [],
+    "expected_all_rules": []
+  },
+  {
+    "name": "invalid_3part_leitweg_blocks_br_de_15",
+    "invoice": {
+      "id": "in_conf_04",
+      "number": "INV-C-04",
+      "currency": "eur",
+      "created": 1775001600,
+      "period_end": 1777593600,
+      "paid": true,
+      "total": 11900,
+      "tax": 1900,
+      "customer": "cus_c4",
+      "customer_name": "Behörde X",
+      "customer_email": "ap@behoerde.de",
+      "customer_address": {"line1": "Amtsweg 1", "city": "Berlin", "postal_code": "10117", "country": "DE"},
+      "custom_fields": [{"name": "Leitweg-ID", "value": "04011000-1234512345-99"}],
+      "total_tax_amounts": [{"amount": 1900, "taxable_amount": 10000, "tax_rate": "txr_19"}],
+      "lines": {"data": [{"id": "il_4", "amount": 10000, "amount_excluding_tax": 10000, "quantity": 1, "tax_amounts": [{"amount": 1900, "taxable_amount": 10000, "tax_rate": "txr_19"}]}]}
+    },
+    "expected_error_rules": ["BR-DE-15"],
+    "expected_all_rules": ["BR-DE-15"]
+  },
+  {
+    "name": "customer_metadata_only_buyer_ref_rejected",
+    "invoice": {
+      "id": "in_conf_05",
+      "number": "INV-C-05",
+      "currency": "eur",
+      "created": 1775001600,
+      "period_end": 1777593600,
+      "paid": true,
+      "total": 11900,
+      "tax": 1900,
+      "customer": {
+        "id": "cus_c5",
+        "name": "Alt GmbH",
+        "email": "ap@alt.de",
+        "address": {"line1": "Str 5", "city": "Berlin", "postal_code": "10115", "country": "DE"},
+        "metadata": {"zh_buyer_ref": "PO-META-ONLY"}
+      },
+      "total_tax_amounts": [{"amount": 1900, "taxable_amount": 10000, "tax_rate": "txr_19"}],
+      "lines": {"data": [{"id": "il_5", "amount": 10000, "amount_excluding_tax": 10000, "quantity": 1, "tax_amounts": [{"amount": 1900, "taxable_amount": 10000, "tax_rate": "txr_19"}]}]}
+    },
+    "expected_error_rules": ["BR-DE-15"],
+    "expected_all_rules": ["BR-DE-15"]
+  },
+  {
+    "name": "basil_proration_missing_period_blocks_bg_26",
+    "invoice": {
+      "id": "in_conf_06",
+      "number": "INV-C-06",
+      "currency": "eur",
+      "created": 1775001600,
+      "period_end": 1777593600,
+      "paid": true,
+      "total": 5950,
+      "tax": 950,
+      "customer": "cus_c6",
+      "customer_name": "Pror GmbH",
+      "customer_email": "ap@pror.de",
+      "customer_address": {"line1": "Str 6", "city": "Berlin", "postal_code": "10115", "country": "DE"},
+      "metadata": {"zh_buyer_ref": "PO-6"},
+      "total_taxes": [{"type": "tax_rate_details", "amount": 950, "taxable_amount": 5000, "tax_rate_details": {"tax_rate": "txr_19"}}],
+      "lines": {"data": [{"id": "il_6", "amount": 5000, "amount_excluding_tax": 5000, "quantity": 1, "parent": {"type": "subscription_item_details", "subscription_item_details": {"proration": true}}, "taxes": [{"type": "tax_rate_details", "amount": 950, "taxable_amount": 5000, "tax_rate_details": {"tax_rate": "txr_19"}}]}]}
+    },
+    "expected_error_rules": ["BG-26"],
+    "expected_all_rules": ["BG-26"]
+  },
+  {
+    "name": "non_eu_us_saas_zero_tax_not_br_ae_02",
+    "invoice": {
+      "id": "in_conf_07",
+      "number": "INV-C-07",
+      "currency": "usd",
+      "created": 1775001600,
+      "period_end": 1777593600,
+      "paid": true,
+      "total": 10000,
+      "tax": 0,
+      "customer": "cus_c7",
+      "customer_name": "US SaaS Corp",
+      "customer_email": "ap@ussaas.com",
+      "customer_address": {"line1": "100 Main St", "city": "Austin", "postal_code": "78701", "country": "US"},
+      "customer_tax_ids": [{"type": "us_ein", "value": "94-1234567"}],
+      "metadata": {"zh_buyer_ref": "PO-US-7"},
+      "lines": {"data": [{"id": "il_7", "amount": 10000, "quantity": 1}]}
+    },
+    "expected_error_rules": [],
+    "expected_all_rules": []
+  },
+  {
+    "name": "eu_cross_border_zero_tax_missing_eu_vat_blocks_br_ae_02",
+    "invoice": {
+      "id": "in_conf_08",
+      "number": "INV-C-08",
+      "currency": "eur",
+      "created": 1775001600,
+      "period_end": 1777593600,
+      "paid": true,
+      "total": 10000,
+      "tax": 0,
+      "customer": "cus_c8",
+      "customer_name": "Paris SAS",
+      "customer_email": "ap@paris.fr",
+      "customer_address": {"line1": "10 Rue Rivoli", "city": "Paris", "postal_code": "75001", "country": "FR"},
+      "customer_tax_ids": [{"type": "us_ein", "value": "94-0000000"}],
+      "metadata": {"zh_buyer_ref": "PO-FR-8"},
+      "lines": {"data": [{"id": "il_8", "amount": 10000, "quantity": 1}]}
+    },
+    "expected_error_rules": ["BR-AE-02"],
+    "expected_all_rules": ["BR-AE-02"]
+  },
+  {
+    "name": "missing_buyer_address_email_name_blocks_all",
+    "invoice": {
+      "id": "in_conf_09",
+      "number": "INV-C-09",
+      "currency": "eur",
+      "created": 1775001600,
+      "period_end": 1777593600,
+      "paid": true,
+      "total": 11900,
+      "tax": 1900,
+      "customer": "cus_c9",
+      "metadata": {"zh_buyer_ref": "PO-9"},
+      "total_tax_amounts": [{"amount": 1900, "taxable_amount": 10000, "tax_rate": "txr_19"}],
+      "lines": {"data": [{"id": "il_9", "amount": 10000, "amount_excluding_tax": 10000, "quantity": 1, "tax_amounts": [{"amount": 1900, "taxable_amount": 10000, "tax_rate": "txr_19"}]}]}
+    },
+    "expected_error_rules": ["BR-08", "BR-10", "BR-10-POST", "BR-DE-21"],
+    "expected_all_rules": ["BR-08", "BR-10", "BR-10-POST", "BR-DE-21"]
+  },
+  {
+    "name": "inclusive_1cent_drift_flags_br_co_15_warning",
+    "invoice": {
+      "id": "in_conf_10",
+      "number": "INV-C-10",
+      "currency": "eur",
+      "created": 1775001600,
+      "period_end": 1777593600,
+      "paid": false,
+      "total": 12495,
+      "tax": 1995,
+      "customer": "cus_c10",
+      "customer_name": "Drift GmbH",
+      "customer_email": "ap@drift.de",
+      "customer_address": {"line1": "Str 10", "city": "Berlin", "postal_code": "10115", "country": "DE"},
+      "metadata": {"zh_buyer_ref": "04011000-1234512345-06"},
+      "total_discount_amounts": [{"amount": 2205}],
+      "total_tax_amounts": [{"amount": 1995, "inclusive": true, "taxable_amount": 10500, "tax_rate": "txr_19"}],
+      "lines": {"data": [
+        {"id": "l1", "amount": 4900, "quantity": 1, "price": {"tax_behavior": "inclusive"}, "tax_amounts": [{"amount": 782, "inclusive": true, "taxable_amount": 4118, "tax_rate": "txr_19"}]},
+        {"id": "l2", "amount": 4900, "quantity": 1, "price": {"tax_behavior": "inclusive"}, "tax_amounts": [{"amount": 782, "inclusive": true, "taxable_amount": 4118, "tax_rate": "txr_19"}]},
+        {"id": "l3", "amount": 4900, "quantity": 1, "price": {"tax_behavior": "inclusive"}, "tax_amounts": [{"amount": 782, "inclusive": true, "taxable_amount": 4118, "tax_rate": "txr_19"}]}
+      ]}
+    },
+    "expected_error_rules": [],
+    "expected_all_rules": ["BR-CO-15"]
+  }
+]

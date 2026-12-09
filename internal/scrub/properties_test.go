@@ -23,6 +23,9 @@ func TestScrubCorpusLeakProofAndLintCompatible(t *testing.T) {
 
 	for _, f := range files {
 		base := filepath.Base(f)
+		if base == "rules_conformance.json" {
+			continue
+		}
 		t.Run(base, func(t *testing.T) {
 			raw, err := os.ReadFile(f)
 			if err != nil {

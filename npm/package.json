@@ -1,6 +1,6 @@
 {
   "name": "@dnoe/zughook-link",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Pre-flight EN 16931 / XRechnung 3.0.2 / ZUGFeRD 2.5.2 readiness CLI for Stripe Billing invoices",
   "license": "MIT",
   "bin": {

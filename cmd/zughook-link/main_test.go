@@ -187,7 +187,9 @@ func TestCmdTagVariants(t *testing.T) {
 		t.Fatalf("expected exit 2 on invalid Leitweg-ID checksum, got %d", code)
 	}
 
+	var gotVer string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotVer = r.Header.Get("Stripe-Version")
 		if strings.Contains(r.URL.Path, "cus_fail") {
 			w.WriteHeader(http.StatusBadRequest)
 			_, _ = w.Write([]byte(`{"error":{"message":"invalid customer"}}`))
@@ -206,9 +208,10 @@ func TestCmdTagVariants(t *testing.T) {
 		"--buyer-ref", "04011000-1234512345-06",
 		"--vat-id", "DE123456789",
 		"--stripe-api-url", srv.URL,
+		"--stripe-version", "2025-03-31.basil",
 	}, strings.NewReader(""), &out, &errBuf)
-	if code != 0 || !strings.Contains(out.String(), "Tagged Stripe customer cus_123") {
-		t.Fatalf("expected exit 0 on valid tag, got %d (out=%s err=%s)", code, out.String(), errBuf.String())
+	if code != 0 || !strings.Contains(out.String(), "Tagged Stripe customer cus_123") || gotVer != "2025-03-31.basil" {
+		t.Fatalf("expected exit 0 on valid tag, got %d ver=%q (out=%s err=%s)", code, gotVer, out.String(), errBuf.String())
 	}
 
 	if code := run([]string{

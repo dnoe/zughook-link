@@ -9,22 +9,29 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/dnoe/zughook-link/internal/lint"
 )
 
-const DefaultBaseURL = "https://api.stripe.com/v1"
+const (
+	DefaultBaseURL          = "https://api.stripe.com/v1"
+	DefaultStripeAPIVersion = "2025-03-31.basil"
+)
 
 // Client talks to the Stripe REST API using only the Go standard library.
 type Client struct {
 	BaseURL    string
 	APIKey     string
+	APIVersion string
 	HTTPClient *http.Client
 }
 
-// NewClient constructs a Stripe API client.
+// NewClient constructs a Stripe API client pinned to a known API version.
 func NewClient(apiKey string) *Client {
 	return &Client{
-		BaseURL: DefaultBaseURL,
-		APIKey:  strings.TrimSpace(apiKey),
+		BaseURL:    DefaultBaseURL,
+		APIKey:     strings.TrimSpace(apiKey),
+		APIVersion: DefaultStripeAPIVersion,
 		HTTPClient: &http.Client{
 			Timeout: 15 * time.Second,
 		},
@@ -45,7 +52,26 @@ func (c *Client) httpClient() *http.Client {
 	return &http.Client{Timeout: 15 * time.Second}
 }
 
-// FetchInvoice retrieves a Stripe invoice expanded with customer metadata.
+func (c *Client) setHeaders(req *http.Request) {
+	req.Header.Set("Authorization", "Bearer "+c.APIKey)
+	if strings.TrimSpace(c.APIVersion) != "" {
+		req.Header.Set("Stripe-Version", strings.TrimSpace(c.APIVersion))
+	}
+}
+
+func parseStripeErr(status int, body []byte) error {
+	var errObj struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(body, &errObj) == nil && errObj.Error.Message != "" {
+		return fmt.Errorf("stripe api %d: %s", status, errObj.Error.Message)
+	}
+	return fmt.Errorf("stripe api %d: %s", status, strings.TrimSpace(string(body)))
+}
+
+// FetchInvoice retrieves a Stripe invoice expanded with customer details.
 func (c *Client) FetchInvoice(ctx context.Context, invoiceID string) ([]byte, error) {
 	if c.APIKey == "" {
 		return nil, fmt.Errorf("STRIPE_API_KEY is required to fetch %s", invoiceID)
@@ -55,7 +81,7 @@ func (c *Client) FetchInvoice(ctx context.Context, invoiceID string) ([]byte, er
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+c.APIKey)
+	c.setHeaders(req)
 
 	resp, err := c.httpClient().Do(req)
 	if err != nil {
@@ -68,12 +94,108 @@ func (c *Client) FetchInvoice(ctx context.Context, invoiceID string) ([]byte, er
 		return nil, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("stripe api %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		return nil, parseStripeErr(resp.StatusCode, body)
 	}
 	return body, nil
 }
 
-// TagCustomer updates metadata[zh_buyer_ref] and optional metadata[zh_vat_id] on a Stripe Customer.
+type stripeCustomField struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
+func (c *Client) fetchCustomerCustomFields(ctx context.Context, customerID string) ([]stripeCustomField, error) {
+	endpoint := fmt.Sprintf("%s/customers/%s", c.base(), url.PathEscape(customerID))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+	c.setHeaders(req)
+	resp, err := c.httpClient().Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("stripe get customer: %w", err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, parseStripeErr(resp.StatusCode, body)
+	}
+	var cust struct {
+		InvoiceSettings struct {
+			CustomFields []stripeCustomField `json:"custom_fields"`
+		} `json:"invoice_settings"`
+	}
+	_ = json.Unmarshal(body, &cust)
+	return cust.InvoiceSettings.CustomFields, nil
+}
+
+func (c *Client) ensureCustomerEUVAT(ctx context.Context, customerID, cleanVAT string) error {
+	listEndpoint := fmt.Sprintf("%s/customers/%s/tax_ids", c.base(), url.PathEscape(customerID))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, listEndpoint, nil)
+	if err != nil {
+		return err
+	}
+	c.setHeaders(req)
+	resp, err := c.httpClient().Do(req)
+	if err != nil {
+		return fmt.Errorf("stripe list customer tax_ids: %w", err)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	resp.Body.Close()
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		var existing struct {
+			Data []struct {
+				Type  string `json:"type"`
+				Value string `json:"value"`
+			} `json:"data"`
+		}
+		if json.Unmarshal(body, &existing) == nil {
+			for _, tid := range existing.Data {
+				if strings.EqualFold(tid.Type, "eu_vat") && strings.EqualFold(strings.ReplaceAll(tid.Value, " ", ""), cleanVAT) {
+					return nil
+				}
+			}
+		}
+	}
+
+	form := url.Values{
+		"type":  {"eu_vat"},
+		"value": {cleanVAT},
+	}
+	postReq, err := http.NewRequestWithContext(ctx, http.MethodPost, listEndpoint, strings.NewReader(form.Encode()))
+	if err != nil {
+		return err
+	}
+	c.setHeaders(postReq)
+	postReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	postResp, err := c.httpClient().Do(postReq)
+	if err != nil {
+		return fmt.Errorf("stripe create tax_id: %w", err)
+	}
+	defer postResp.Body.Close()
+	postBody, err := io.ReadAll(io.LimitReader(postResp.Body, 1<<20))
+	if err != nil {
+		return err
+	}
+	if postResp.StatusCode < 200 || postResp.StatusCode >= 300 {
+		// Treat tax_id_already_exists gracefully.
+		if strings.Contains(string(postBody), "tax_id_already_exists") {
+			return nil
+		}
+		return parseStripeErr(postResp.StatusCode, postBody)
+	}
+	return nil
+}
+
+// TagCustomer propagates BT-10 (invoice_settings.custom_fields + metadata[zh_buyer_ref]) and
+// BT-48 (Customer Tax ID type=eu_vat + metadata[zh_vat_id]) onto a Stripe Customer so future
+// invoice.finalized webhook events inherit compliant values automatically.
 func (c *Client) TagCustomer(ctx context.Context, customerID, buyerRef, vatID string) error {
 	if c.APIKey == "" {
 		return fmt.Errorf("STRIPE_API_KEY is required to tag customer %s", customerID)
@@ -83,15 +205,57 @@ func (c *Client) TagCustomer(ctx context.Context, customerID, buyerRef, vatID st
 		return fmt.Errorf("invalid stripe customer id %q (expected cus_...)", customerID)
 	}
 
-	form := url.Values{}
-	if strings.TrimSpace(buyerRef) != "" {
-		form.Set("metadata[zh_buyer_ref]", strings.TrimSpace(buyerRef))
-	}
-	if strings.TrimSpace(vatID) != "" {
-		form.Set("metadata[zh_vat_id]", strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(vatID), " ", "")))
-	}
-	if len(form) == 0 {
+	buyerRef = strings.TrimSpace(buyerRef)
+	cleanVAT := strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(vatID), " ", ""))
+	if buyerRef == "" && cleanVAT == "" {
 		return fmt.Errorf("at least one of --buyer-ref or --vat-id is required")
+	}
+	if len(buyerRef) > 140 {
+		return fmt.Errorf("buyer-ref exceeds Stripe custom_fields value limit of 140 characters (%d)", len(buyerRef))
+	}
+	if cleanVAT != "" {
+		if err := lint.ValidateVATID(cleanVAT); err != nil {
+			return err
+		}
+	}
+
+	form := url.Values{}
+	if buyerRef != "" {
+		fieldName := "PO"
+		if lint.IsLeitwegID(buyerRef) {
+			fieldName = "Leitweg-ID"
+		}
+		existingFields, err := c.fetchCustomerCustomFields(ctx, customerID)
+		if err != nil {
+			return err
+		}
+		merged := make([]stripeCustomField, 0, len(existingFields)+1)
+		replaced := false
+		for _, cf := range existingFields {
+			l := strings.ToLower(strings.TrimSpace(cf.Name))
+			if l == "leitweg-id" || l == "leitweg_id" || l == "po" || l == "bestellnummer" || l == "buyer_reference" || l == strings.ToLower(fieldName) {
+				if !replaced {
+					merged = append(merged, stripeCustomField{Name: fieldName, Value: buyerRef})
+					replaced = true
+				}
+				continue
+			}
+			merged = append(merged, cf)
+		}
+		if !replaced {
+			merged = append(merged, stripeCustomField{Name: fieldName, Value: buyerRef})
+		}
+		if len(merged) > 4 {
+			return fmt.Errorf("customer already has %d invoice_settings.custom_fields (Stripe maximum is 4); remove an unused field before adding %q", len(existingFields), fieldName)
+		}
+		for i, cf := range merged {
+			form.Set(fmt.Sprintf("invoice_settings[custom_fields][%d][name]", i), cf.Name)
+			form.Set(fmt.Sprintf("invoice_settings[custom_fields][%d][value]", i), cf.Value)
+		}
+		form.Set("metadata[zh_buyer_ref]", buyerRef)
+	}
+	if cleanVAT != "" {
+		form.Set("metadata[zh_vat_id]", cleanVAT)
 	}
 
 	endpoint := fmt.Sprintf("%s/customers/%s", c.base(), url.PathEscape(customerID))
@@ -99,7 +263,7 @@ func (c *Client) TagCustomer(ctx context.Context, customerID, buyerRef, vatID st
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+c.APIKey)
+	c.setHeaders(req)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
 	resp, err := c.httpClient().Do(req)
@@ -113,15 +277,13 @@ func (c *Client) TagCustomer(ctx context.Context, customerID, buyerRef, vatID st
 		return err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		var errObj struct {
-			Error struct {
-				Message string `json:"message"`
-			} `json:"error"`
+		return parseStripeErr(resp.StatusCode, body)
+	}
+
+	if cleanVAT != "" {
+		if err := c.ensureCustomerEUVAT(ctx, customerID, cleanVAT); err != nil {
+			return err
 		}
-		if json.Unmarshal(body, &errObj) == nil && errObj.Error.Message != "" {
-			return fmt.Errorf("stripe api %d: %s", resp.StatusCode, errObj.Error.Message)
-		}
-		return fmt.Errorf("stripe api %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
 	return nil
 }
