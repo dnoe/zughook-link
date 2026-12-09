@@ -1,0 +1,24 @@
+{
+  "id": "in_20_missing_proration_bg26",
+  "number": "ZH-2026-0020R",
+  "currency": "eur",
+  "created": 1775001600,
+  "due_date": 1776211200,
+  "status": "open",
+  "paid": false,
+  "subtotal": 5000,
+  "tax": 950,
+  "total": 5950,
+  "customer": "cus_missing_bg26",
+  "customer_name": "Proration Test GmbH",
+  "customer_email": "ap@proration-test.de",
+  "customer_address": {"line1": "Ring 5", "city": "Berlin", "postal_code": "10115", "country": "DE"},
+  "custom_fields": [{"name": "PO", "value": "PO-BG26-20"}],
+  "total_tax_amounts": [{"amount": 950, "inclusive": false, "taxable_amount": 5000, "tax_rate": "txr_19"}],
+  "lines": {
+    "data": [
+      {"id": "il_20_neg", "description": "Unused Enterprise Seat Proration", "amount": -2500, "quantity": 1, "proration": true},
+      {"id": "il_20_pos", "description": "Team Seat Charge", "amount": 7500, "quantity": 1, "period": {"start": 1775001600, "end": 1777593600}}
+    ]
+  }
+}

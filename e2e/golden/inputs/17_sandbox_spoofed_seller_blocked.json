@@ -1,0 +1,78 @@
+{
+  "id": "in_17_spoofed_seller",
+  "number": "ZH-2026-0017S",
+  "currency": "eur",
+  "created": 1775001600,
+  "due_date": 1776211200,
+  "period_start": 1775001600,
+  "period_end": 1777593600,
+  "status": "open",
+  "paid": false,
+  "subtotal": 20000,
+  "tax": 3800,
+  "total": 23800,
+  "customer": "cus_b2b_01",
+  "customer_name": "Bavaria Cloud Engineering GmbH",
+  "customer_email": "ap@bavariacloud.de",
+  "customer_address": {
+    "line1": "Maximilianstra\u00dfe 35",
+    "city": "M\u00fcnchen",
+    "postal_code": "80539",
+    "country": "DE"
+  },
+  "customer_tax_ids": [
+    {
+      "type": "eu_vat",
+      "value": "DE129876543"
+    }
+  ],
+  "metadata": {
+    "zh_buyer_ref": "PO-2026-1001"
+  },
+  "status_transitions": {
+    "finalized_at": 1775001660
+  },
+  "total_tax_amounts": [
+    {
+      "amount": 3800,
+      "inclusive": false,
+      "tax_rate": {
+        "id": "txr_19",
+        "percentage": 19,
+        "inclusive": false
+      }
+    }
+  ],
+  "lines": {
+    "data": [
+      {
+        "id": "il_1",
+        "description": "Enterprise Cluster Plan",
+        "amount": 20000,
+        "quantity": 2,
+        "currency": "eur",
+        "period": {
+          "start": 1775001600,
+          "end": 1777593600
+        },
+        "price": {
+          "id": "p1",
+          "unit_amount": 10000,
+          "tax_behavior": "exclusive"
+        }
+      }
+    ]
+  },
+  "seller_profile": {
+    "legal_name": "Evil Spoofed Seller GmbH",
+    "vat_id": "DE999999999",
+    "street": "Spoofstr. 1",
+    "city": "Bonn",
+    "postal_code": "53111",
+    "country": "DE",
+    "seller_iban": "DE89370400440532013000",
+    "seller_contact_name": "Spoofer",
+    "seller_phone": "+49 123",
+    "seller_email": "spoof@evil.example"
+  }
+}

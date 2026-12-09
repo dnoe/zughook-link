@@ -1,0 +1,29 @@
+{
+  "id": "in_02_br_co_15_drift",
+  "number": "ZH-2026-0002",
+  "currency": "eur",
+  "created": 1775001600,
+  "period_start": 1775001600,
+  "period_end": 1777593600,
+  "status": "open",
+  "paid": false,
+  "subtotal": 12495,
+  "tax": 1995,
+  "total": 12495,
+  "customer": "cus_b2b_02",
+  "customer_name": "Kanzlei Dr. Weber & Partner mbB",
+  "customer_email": "buchhaltung@weber-kanzlei.de",
+  "customer_address": {"line1": "Friedrichstraße 114A", "city": "Berlin", "postal_code": "10117", "country": "DE"},
+  "customer_tax_ids": [{"type": "eu_vat", "value": "DE298114720"}],
+  "metadata": {"zh_buyer_ref": "04011000-1234512345-06"},
+  "status_transitions": {"finalized_at": 1775001660},
+  "total_discount_amounts": [{"amount": 2205, "discount": "di_15pct"}],
+  "total_tax_amounts": [{"amount": 1995, "inclusive": true, "tax_rate": {"id": "txr_19_incl", "percentage": 19, "inclusive": true}}],
+  "lines": {
+    "data": [
+      {"id": "il_seat_1", "description": "Pro Seat (Alice)", "amount": 4900, "quantity": 1, "currency": "eur", "period": {"start": 1775001600, "end": 1777593600}, "price": {"id": "p49", "unit_amount": 4900, "tax_behavior": "inclusive"}},
+      {"id": "il_seat_2", "description": "Pro Seat (Bob)", "amount": 4900, "quantity": 1, "currency": "eur", "period": {"start": 1775001600, "end": 1777593600}, "price": {"id": "p49", "unit_amount": 4900, "tax_behavior": "inclusive"}},
+      {"id": "il_seat_3", "description": "Pro Seat (Carol)", "amount": 4900, "quantity": 1, "currency": "eur", "period": {"start": 1775001600, "end": 1777593600}, "price": {"id": "p49", "unit_amount": 4900, "tax_behavior": "inclusive"}}
+    ]
+  }
+}

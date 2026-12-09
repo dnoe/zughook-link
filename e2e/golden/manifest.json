@@ -1,0 +1,371 @@
+{
+  "version": "0.2.0",
+  "description": "EN 16931 / XRechnung 3.0.2 / ZUGFeRD 2.5.2 / Factur-X 1.09 end-to-end golden conformance suite for Stripe Billing webhooks and CLI inputs.",
+  "cases": [
+    {
+      "id": "01_standard_b2b_19_exclusive",
+      "description": "Standard German B2B 19% exclusive VAT invoice across UBL, CII, ZUGFeRD, Factur-X + PDF/A-3 embed",
+      "input_file": "inputs/01_standard_b2b_19_exclusive.json",
+      "primary_profile": "xrechnung-3.0",
+      "profiles": [
+        "xrechnung-3.0",
+        "xrechnung-3.0-cii",
+        "zugferd-2.5",
+        "factur-x-1.09"
+      ],
+      "render_pdf": true,
+      "expected_kosit_status": "ACCEPT",
+      "expected_acceptable": true,
+      "expected_cli_exit": 0,
+      "xml_contains": [
+        "DE129876543",
+        "PO-2026-1001",
+        "238.00"
+      ],
+      "xml_not_contains": [
+        "****"
+      ]
+    },
+    {
+      "id": "02_br_co_15_49eur_inclusive_15pct_coupon",
+      "description": "3x 49.00 EUR tax-inclusive seats with 15% coupon reconciling BR-CO-15 cent drift + PDF/A-3 embed",
+      "input_file": "inputs/02_br_co_15_49eur_inclusive_15pct_coupon.json",
+      "primary_profile": "xrechnung-3.0",
+      "profiles": [
+        "xrechnung-3.0",
+        "zugferd-2.5"
+      ],
+      "render_pdf": true,
+      "expected_kosit_status": "ACCEPT",
+      "expected_acceptable": true,
+      "expected_cli_exit": 0,
+      "xml_contains": [
+        "124.95",
+        "04011000-1234512345-06"
+      ]
+    },
+    {
+      "id": "03_saas_proration_downgrade_bg26",
+      "description": "Mid-month SaaS downgrade proration with negative line credit paired with BG-26 line periods",
+      "input_file": "inputs/03_saas_proration_downgrade_bg26.json",
+      "primary_profile": "xrechnung-3.0",
+      "profiles": [
+        "xrechnung-3.0",
+        "zugferd-2.5"
+      ],
+      "expected_kosit_status": "ACCEPT",
+      "expected_acceptable": true,
+      "expected_cli_exit": 0,
+      "xml_contains": [
+        "29.16",
+        "-1",
+        "04011000-12345-03"
+      ]
+    },
+    {
+      "id": "04_reverse_charge_eu_b2b_ae",
+      "description": "Cross-border EU B2B Reverse Charge (\u00a7 13b UStG, category AE, VATEX-EU-AE)",
+      "input_file": "inputs/04_reverse_charge_eu_b2b_ae.json",
+      "primary_profile": "xrechnung-3.0",
+      "profiles": [
+        "xrechnung-3.0",
+        "zugferd-2.5"
+      ],
+      "expected_kosit_status": "ACCEPT",
+      "expected_acceptable": true,
+      "expected_cli_exit": 0,
+      "xml_contains": [
+        "VATEX-EU-AE",
+        "FR40303265045",
+        "299.00"
+      ]
+    },
+    {
+      "id": "05_kleinunternehmer_19ustg_e",
+      "description": "Small business \u00a7 19 UStG exemption (category E, no VATEX code)",
+      "input_file": "inputs/05_kleinunternehmer_19ustg_e.json",
+      "primary_profile": "xrechnung-3.0",
+      "profiles": [
+        "xrechnung-3.0",
+        "zugferd-2.5"
+      ],
+      "expected_kosit_status": "ACCEPT",
+      "expected_acceptable": true,
+      "expected_cli_exit": 0,
+      "xml_contains": [
+        "19 UStG",
+        "89.00"
+      ]
+    },
+    {
+      "id": "06_mixed_vat_19_and_7_line_discounts",
+      "description": "Mixed 19% + 7% VAT invoice with per-category Stripe line discount_amounts",
+      "input_file": "inputs/06_mixed_vat_19_and_7_line_discounts.json",
+      "primary_profile": "xrechnung-3.0",
+      "profiles": [
+        "xrechnung-3.0",
+        "zugferd-2.5"
+      ],
+      "expected_kosit_status": "ACCEPT",
+      "expected_acceptable": true,
+      "expected_cli_exit": 0,
+      "xml_contains": [
+        "155.25",
+        "10.00",
+        "5.00"
+      ]
+    },
+    {
+      "id": "07_paid_card_settlement_48",
+      "description": "Paid card invoice mapping payment means code 48 with real card last4 and cardholder",
+      "input_file": "inputs/07_paid_card_settlement_48.json",
+      "primary_profile": "xrechnung-3.0",
+      "profiles": [
+        "xrechnung-3.0"
+      ],
+      "expected_kosit_status": "ACCEPT",
+      "expected_acceptable": true,
+      "expected_cli_exit": 0,
+      "xml_contains": [
+        ">48<",
+        "4242",
+        "Stefan Brenner"
+      ],
+      "xml_not_contains": [
+        "****"
+      ]
+    },
+    {
+      "id": "08_paid_sepa_debit_59",
+      "description": "Paid SEPA Direct Debit invoice mapping code 59, CreditorReferenceID, mandate ID, and debtor IBAN",
+      "input_file": "inputs/08_paid_sepa_debit_59.json",
+      "primary_profile": "xrechnung-3.0",
+      "profiles": [
+        "xrechnung-3.0",
+        "xrechnung-3.0-cii"
+      ],
+      "expected_kosit_status": "ACCEPT",
+      "expected_acceptable": true,
+      "expected_cli_exit": 0,
+      "xml_contains": [
+        ">59<",
+        "DE44500105175407324931",
+        "09162000-001234-56"
+      ]
+    },
+    {
+      "id": "09_non_eu_export_us_g",
+      "description": "Non-EU export of goods (category G, VATEX-EU-G)",
+      "input_file": "inputs/09_non_eu_export_us_g.json",
+      "primary_profile": "xrechnung-3.0",
+      "profiles": [
+        "xrechnung-3.0"
+      ],
+      "expected_kosit_status": "ACCEPT",
+      "expected_acceptable": true,
+      "expected_cli_exit": 0,
+      "xml_contains": [
+        "VATEX-EU-G",
+        "499.00"
+      ]
+    },
+    {
+      "id": "10_non_eu_saas_us_o",
+      "description": "Non-EU B2B SaaS out-of-scope (category O, BR-O-02 VAT ID strip, BR-O-05 line rate omit, BR-DE-14 header rate 0) + PDF/A-3",
+      "input_file": "inputs/10_non_eu_saas_us_o.json",
+      "primary_profile": "xrechnung-3.0-cii",
+      "profiles": [
+        "xrechnung-3.0-cii",
+        "xrechnung-3.0",
+        "zugferd-2.5"
+      ],
+      "render_pdf": true,
+      "expected_kosit_status": "ACCEPT",
+      "expected_acceptable": true,
+      "expected_cli_exit": 0,
+      "xml_contains": [
+        "VATEX-EU-O",
+        "299.00"
+      ],
+      "xml_not_contains": [
+        "DE301234567"
+      ]
+    },
+    {
+      "id": "11_unreachable_cent_103_inclusive",
+      "description": "1.03 EUR gross inclusive VAT using BT-114 PayableRoundingAmount to preserve exact Stripe total",
+      "input_file": "inputs/11_unreachable_cent_103_inclusive.json",
+      "primary_profile": "xrechnung-3.0",
+      "profiles": [
+        "xrechnung-3.0"
+      ],
+      "expected_kosit_status": "ACCEPT",
+      "expected_acceptable": true,
+      "expected_cli_exit": 0,
+      "xml_contains": [
+        "1.03",
+        "PayableRoundingAmount"
+      ]
+    },
+    {
+      "id": "12_unpaid_send_invoice_due_date_58",
+      "description": "Unpaid send_invoice invoice carrying SEPA transfer code 58, DueDate, and PO reference with ISO-date non-Leitweg handling",
+      "input_file": "inputs/12_unpaid_send_invoice_due_date_58.json",
+      "primary_profile": "xrechnung-3.0",
+      "profiles": [
+        "xrechnung-3.0"
+      ],
+      "expected_kosit_status": "ACCEPT",
+      "expected_acceptable": true,
+      "expected_cli_exit": 0,
+      "xml_contains": [
+        ">58<",
+        "2026-12-01",
+        "119.00"
+      ]
+    },
+    {
+      "id": "13_unpaid_charge_automatically_1",
+      "description": "Unpaid charge_automatically invoice before payment using neutral UNTDID 4461 code 1",
+      "input_file": "inputs/13_unpaid_charge_automatically_1.json",
+      "primary_profile": "xrechnung-3.0",
+      "profiles": [
+        "xrechnung-3.0"
+      ],
+      "expected_kosit_status": "ACCEPT",
+      "expected_acceptable": true,
+      "expected_cli_exit": 0,
+      "xml_contains": [
+        "<cbc:PaymentMeansCode>1</cbc:PaymentMeansCode>",
+        "59.50"
+      ]
+    },
+    {
+      "id": "14_partial_payment_credit_balance",
+      "description": "Partially paid invoice with starting_balance customer credit reflected in PrepaidAmount and PayableAmount",
+      "input_file": "inputs/14_partial_payment_credit_balance.json",
+      "primary_profile": "xrechnung-3.0",
+      "profiles": [
+        "xrechnung-3.0"
+      ],
+      "expected_kosit_status": "ACCEPT",
+      "expected_acceptable": true,
+      "expected_cli_exit": 0,
+      "xml_contains": [
+        "50.00",
+        "69.00",
+        "119.00"
+      ]
+    },
+    {
+      "id": "15_real_basil_2025_03_31_paid",
+      "description": "Real Stripe 2025-03-31.basil shape (total_taxes, taxes[], pricing, parent, payments, unexpanded txr_ ID) + PDF/A-3 embed",
+      "input_file": "inputs/15_real_basil_2025_03_31_paid.json",
+      "primary_profile": "xrechnung-3.0",
+      "profiles": [
+        "xrechnung-3.0",
+        "xrechnung-3.0-cii",
+        "zugferd-2.5",
+        "factur-x-1.09"
+      ],
+      "render_pdf": true,
+      "expected_kosit_status": "ACCEPT",
+      "expected_acceptable": true,
+      "expected_cli_exit": 0,
+      "xml_contains": [
+        "04011000-45",
+        "5555",
+        "49.00"
+      ],
+      "xml_not_contains": [
+        "****"
+      ]
+    },
+    {
+      "id": "16_real_legacy_unexpanded_taxrate_incl",
+      "description": "Legacy Stripe payload with unexpanded string tax_rate ID in tax-inclusive mode",
+      "input_file": "inputs/16_real_legacy_unexpanded_taxrate_incl.json",
+      "primary_profile": "xrechnung-3.0",
+      "profiles": [
+        "xrechnung-3.0"
+      ],
+      "expected_kosit_status": "ACCEPT",
+      "expected_acceptable": true,
+      "expected_cli_exit": 0,
+      "xml_contains": [
+        "PO-LEG-2",
+        "49.00",
+        "7.82"
+      ]
+    },
+    {
+      "id": "17_sandbox_spoofed_seller_blocked",
+      "description": "Sandbox security boundary: spoofed inline seller_profile is ignored; locked sandbox identity & retention watermark enforced",
+      "input_file": "inputs/17_sandbox_spoofed_seller_blocked.json",
+      "primary_profile": "xrechnung-3.0",
+      "profiles": [
+        "xrechnung-3.0"
+      ],
+      "expected_kosit_status": "ACCEPT",
+      "expected_acceptable": true,
+      "expected_cli_exit": 0,
+      "xml_contains": [
+        "SANDBOX-",
+        "Zughook Sandbox Demo GmbH",
+        "NOT VALID FOR TAX RETENTION"
+      ],
+      "xml_not_contains": [
+        "Evil Spoofed Seller GmbH",
+        "DE999999999"
+      ]
+    },
+    {
+      "id": "18_usd_taxed_fx_eur",
+      "description": "Foreign currency (USD) invoice with German VAT emitted in EUR accounting currency (BT-6 / BT-111)",
+      "input_file": "inputs/18_usd_taxed_fx_eur.json",
+      "primary_profile": "xrechnung-3.0",
+      "profiles": [
+        "xrechnung-3.0"
+      ],
+      "dynamic_golden": true,
+      "expected_kosit_status": "ACCEPT",
+      "expected_acceptable": true,
+      "expected_cli_exit": 0,
+      "xml_contains": [
+        "<cbc:DocumentCurrencyCode>USD</cbc:DocumentCurrencyCode>",
+        "<cbc:TaxCurrencyCode>EUR</cbc:TaxCurrencyCode>",
+        "currencyID=\"EUR\""
+      ]
+    },
+    {
+      "id": "19_reject_invalid_leitweg",
+      "description": "Negative compliance test: invalid Mod 97-10 Leitweg-ID fails preflight with BR-DE-15",
+      "input_file": "inputs/19_reject_invalid_leitweg.json",
+      "primary_profile": "xrechnung-3.0",
+      "profiles": [
+        "xrechnung-3.0"
+      ],
+      "expected_kosit_status": "REJECT",
+      "expected_acceptable": false,
+      "expected_error_rules": [
+        "BR-DE-15"
+      ],
+      "expected_cli_exit": 2
+    },
+    {
+      "id": "20_reject_missing_proration_bg26",
+      "description": "Negative compliance test: negative/proration line missing BG-26 period fails preflight cleanly",
+      "input_file": "inputs/20_reject_missing_proration_bg26.json",
+      "primary_profile": "xrechnung-3.0",
+      "profiles": [
+        "xrechnung-3.0"
+      ],
+      "expected_kosit_status": "REJECT",
+      "expected_acceptable": false,
+      "expected_error_rules": [
+        "BG-26"
+      ],
+      "expected_cli_exit": 2
+    }
+  ]
+}

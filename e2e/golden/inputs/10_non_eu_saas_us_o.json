@@ -1,0 +1,21 @@
+{
+  "id": "in_11_us_saas_o",
+  "number": "ZH-2026-0011",
+  "currency": "usd",
+  "created": 1775001600,
+  "period_start": 1775001600,
+  "period_end": 1777593600,
+  "status": "open",
+  "paid": false,
+  "subtotal": 29900,
+  "tax": 0,
+  "total": 29900,
+  "customer": "cus_us_11",
+  "customer_name": "Pacific Cloud Inc.",
+  "customer_email": "billing@pacificcloud.com",
+  "customer_address": {"line1": "100 Congress Ave", "city": "Austin", "postal_code": "78701", "country": "US"},
+  "customer_tax_ids": [{"type": "us_ein", "value": "94-3321980"}],
+  "metadata": {"zh_buyer_ref": "PO-US-O-11"},
+  "status_transitions": {"finalized_at": 1775001660},
+  "lines": {"data": [{"id": "il_us_saas", "description": "Cloud Platform Subscription", "amount": 29900, "quantity": 1, "currency": "usd", "period": {"start": 1775001600, "end": 1777593600}, "price": {"id": "p_us_saas", "unit_amount": 29900, "tax_behavior": "exclusive"}}]}
+}

@@ -1,0 +1,31 @@
+{
+  "id": "in_07_paid_card",
+  "number": "ZH-2026-0007",
+  "currency": "eur",
+  "created": 1775001600,
+  "period_start": 1775001600,
+  "period_end": 1777593600,
+  "status": "paid",
+  "paid": true,
+  "subtotal": 4900,
+  "tax": 782,
+  "total": 4900,
+  "amount_paid": 4900,
+  "amount_remaining": 0,
+  "customer": "cus_b2b_07",
+  "customer_name": "Rheinland Robotics GmbH",
+  "customer_email": "finance@rheinland-robotics.de",
+  "customer_address": {"line1": "Im Mediapark 8", "city": "Köln", "postal_code": "50670", "country": "DE"},
+  "metadata": {"zh_buyer_ref": "PO-CARD-07"},
+  "status_transitions": {"finalized_at": 1775001660, "paid_at": 1775001720},
+  "charge": {
+    "id": "ch_07_card",
+    "billing_details": {"name": "Stefan Brenner"},
+    "payment_method_details": {
+      "type": "card",
+      "card": {"brand": "visa", "last4": "4242"}
+    }
+  },
+  "total_tax_amounts": [{"amount": 782, "inclusive": true, "tax_rate": {"id": "txr_19_incl", "percentage": 19, "inclusive": true}}],
+  "lines": {"data": [{"id": "il_card", "description": "Starter Monthly (Card Settled)", "amount": 4900, "quantity": 1, "currency": "eur", "period": {"start": 1775001600, "end": 1777593600}, "price": {"id": "p_s", "unit_amount": 4900, "tax_behavior": "inclusive"}}]}
+}

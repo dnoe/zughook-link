@@ -1,0 +1,33 @@
+{
+  "id": "in_real_legacy_unexp_incl",
+  "number": "ZH-2026-L002",
+  "currency": "eur",
+  "created": 1775001600,
+  "status": "open",
+  "paid": false,
+  "collection_method": "send_invoice",
+  "due_date": 1776211200,
+  "subtotal": 4900,
+  "tax": 782,
+  "total": 4900,
+  "amount_paid": 0,
+  "amount_remaining": 4900,
+  "customer": "cus_leg_2",
+  "customer_name": "Spree Atelier GmbH",
+  "customer_email": "ap@spree-atelier.de",
+  "customer_address": {"line1": "Torstr. 9", "city": "Berlin", "postal_code": "10119", "country": "DE"},
+  "metadata": {"zh_buyer_ref": "PO-LEG-2"},
+  "status_transitions": {"finalized_at": 1775001660},
+  "total_tax_amounts": [{"amount": 782, "inclusive": true, "taxable_amount": 4118, "tax_rate": "txr_19_incl"}],
+  "lines": {
+    "data": [{
+      "id": "il_leg_incl",
+      "description": "Starter Plan (Tax Inclusive)",
+      "amount": 4900,
+      "amount_excluding_tax": 4118,
+      "quantity": 1,
+      "period": {"start": 1775001600, "end": 1777593600},
+      "tax_amounts": [{"amount": 782, "inclusive": true, "taxable_amount": 4118, "tax_rate": "txr_19_incl"}]
+    }]
+  }
+}

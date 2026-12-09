@@ -1,0 +1,30 @@
+{
+  "id": "in_12_sepa_debit",
+  "number": "ZH-2026-0012",
+  "currency": "eur",
+  "created": 1775001600,
+  "period_start": 1775001600,
+  "period_end": 1777593600,
+  "status": "paid",
+  "paid": true,
+  "subtotal": 10000,
+  "tax": 1900,
+  "total": 11900,
+  "amount_paid": 11900,
+  "amount_remaining": 0,
+  "customer": "cus_sepa_12",
+  "customer_name": "Isar Werkbau GmbH",
+  "customer_email": "kreditoren@isar-werkbau.de",
+  "customer_address": {"line1": "Maximilianstr. 22", "city": "München", "postal_code": "80539", "country": "DE"},
+  "metadata": {"zh_buyer_ref": "09162000-001234-56"},
+  "status_transitions": {"finalized_at": 1775001660, "paid_at": 1775088000},
+  "charge": {
+    "id": "ch_sepa_12",
+    "payment_method_details": {
+      "type": "sepa_debit",
+      "sepa_debit": {"iban": "DE44500105175407324931", "mandate": "MANDATE-ISAR-2026-01"}
+    }
+  },
+  "total_tax_amounts": [{"amount": 1900, "inclusive": false, "taxable_amount": 10000, "tax_rate": "txr_19"}],
+  "lines": {"data": [{"id": "il_sepa_1", "description": "Pro Team Plan", "amount": 10000, "quantity": 1, "currency": "eur", "period": {"start": 1775001600, "end": 1777593600}, "tax_amounts": [{"amount": 1900, "taxable_amount": 10000, "tax_rate": "txr_19"}]}]}
+}

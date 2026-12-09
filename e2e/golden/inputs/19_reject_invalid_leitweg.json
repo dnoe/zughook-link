@@ -1,0 +1,50 @@
+{
+  "id": "in_19_invalid_leitweg",
+  "number": "ZH-2026-0019R",
+  "currency": "eur",
+  "created": 1775001600,
+  "due_date": 1776211200,
+  "status": "open",
+  "paid": false,
+  "subtotal": 10000,
+  "tax": 1900,
+  "total": 11900,
+  "customer": "cus_invalid_leitweg",
+  "customer_name": "Behoerde Beispielstadt",
+  "customer_email": "e-rechnung@beispiel.de",
+  "customer_address": {
+    "line1": "Rathausplatz 1",
+    "city": "Bonn",
+    "postal_code": "53111",
+    "country": "DE"
+  },
+  "custom_fields": [
+    {
+      "name": "Leitweg-ID",
+      "value": "04011000-1234512345-99"
+    }
+  ],
+  "total_tax_amounts": [
+    {
+      "amount": 1900,
+      "inclusive": false,
+      "taxable_amount": 10000,
+      "tax_rate": "txr_19"
+    }
+  ],
+  "lines": {
+    "data": [
+      {
+        "id": "il_19r",
+        "description": "Gov Plan",
+        "amount": 10000,
+        "amount_excluding_tax": 10000,
+        "quantity": 1,
+        "period": {
+          "start": 1775001600,
+          "end": 1777593600
+        }
+      }
+    ]
+  }
+}

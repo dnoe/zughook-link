@@ -1,0 +1,22 @@
+{
+  "id": "in_14_unpaid_auto",
+  "number": "ZH-2026-0014",
+  "currency": "eur",
+  "created": 1775001600,
+  "status": "open",
+  "paid": false,
+  "collection_method": "charge_automatically",
+  "subtotal": 5000,
+  "tax": 950,
+  "total": 5950,
+  "amount_paid": 0,
+  "amount_remaining": 5950,
+  "customer": "cus_b2b_14",
+  "customer_name": "Mainz Tech GmbH",
+  "customer_email": "ap@mainz-tech.de",
+  "customer_address": {"line1": "Rheinstr. 8", "city": "Mainz", "postal_code": "55116", "country": "DE"},
+  "metadata": {"zh_buyer_ref": "PO-AUTO-14"},
+  "status_transitions": {"finalized_at": 1775001660},
+  "total_tax_amounts": [{"amount": 950, "inclusive": false, "taxable_amount": 5000, "tax_rate": "txr_19"}],
+  "lines": {"data": [{"id": "il_14", "description": "Auto-charge Plan", "amount": 5000, "amount_excluding_tax": 5000, "quantity": 1, "period": {"start": 1775001600, "end": 1777593600}, "tax_amounts": [{"amount": 950, "taxable_amount": 5000, "tax_rate": "txr_19"}]}]}
+}

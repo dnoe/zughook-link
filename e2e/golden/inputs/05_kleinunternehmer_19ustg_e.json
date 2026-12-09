@@ -1,0 +1,20 @@
+{
+  "id": "in_05_kleinunternehmer",
+  "number": "ZH-2026-0005",
+  "currency": "eur",
+  "created": 1775001600,
+  "period_start": 1775001600,
+  "period_end": 1777593600,
+  "status": "open",
+  "paid": false,
+  "subtotal": 8900,
+  "tax": 0,
+  "total": 8900,
+  "customer": "cus_b2b_de_05",
+  "customer_name": "Werkstatt Nord GmbH",
+  "customer_email": "rechnungen@werkstatt-nord.de",
+  "customer_address": {"line1": "Lister Meile 12", "city": "Hannover", "postal_code": "30161", "country": "DE"},
+  "metadata": {"zh_buyer_ref": "PO-2026-05", "zh_tax_category": "E"},
+  "status_transitions": {"finalized_at": 1775001660},
+  "lines": {"data": [{"id": "il_5", "description": "Beratungsmodul (§ 19 UStG)", "amount": 8900, "quantity": 1, "currency": "eur", "period": {"start": 1775001600, "end": 1777593600}, "price": {"id": "p_k", "unit_amount": 8900, "tax_behavior": "exclusive"}}]}
+}

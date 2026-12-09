@@ -101,6 +101,16 @@ go test -count=1 -race -cover ./...
 go test -run=^$ -fuzz=FuzzCheckJSON -fuzztime=5s ./internal/lint
 ```
 
+### Protocol E2E Conformance Suite (`e2e/`)
+
+Run the zero-credential golden conformance suite directly against live production (`https://api.zughook.dev`) or any local/pending instance under test ([full docs](e2e/README.md)):
+
+```bash
+ZUGHOOK_E2E_URL=https://api.zughook.dev go test -v -count=1 ./e2e/...
+```
+
+Verifies `/healthz`, `/v1/profiles`, unauthenticated `/statusz`/`/varz`/`/v1/render`/`/v1/verify` boundaries, 20 golden Stripe inputs against KoSIT `2026-08-31` & canonical expected XRechnung/ZUGFeRD/Factur-X XML outputs, and ZUGFeRD 2.5.2 PDF/A-3 XMP + embedded `factur-x.xml` byte equality.
+
 ## Hosted Webhook Service (`zughook.dev`)
 
 `zughook-link` handles offline structural/arithmetic linting, local PII scrubbing, and Stripe customer metadata tagging, while **[zughook.dev](https://zughook.dev)** automates every production Stripe `invoice.finalized` webhook with official KoSIT (`2026-08-31`) validation, ZUGFeRD 2.5.2 / Factur-X 1.09 PDF/A-3b embedding, XRechnung 3.0.2 XML generation, and zero-PII ledger delivery.

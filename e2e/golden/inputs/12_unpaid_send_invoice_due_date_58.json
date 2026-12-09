@@ -1,0 +1,23 @@
+{
+  "id": "in_13_unpaid_send_invoice",
+  "number": "ZH-2026-0013",
+  "currency": "eur",
+  "created": 1775001600,
+  "due_date": 1776211200,
+  "status": "open",
+  "paid": false,
+  "collection_method": "send_invoice",
+  "subtotal": 10000,
+  "tax": 1900,
+  "total": 11900,
+  "amount_paid": 0,
+  "amount_remaining": 11900,
+  "customer": "cus_b2b_13",
+  "customer_name": "Elbe Handels GmbH",
+  "customer_email": "invoices@elbe-handel.de",
+  "customer_address": {"line1": "Hafenstr. 11", "city": "Hamburg", "postal_code": "20459", "country": "DE"},
+  "metadata": {"zh_buyer_ref": "2026-12-01"},
+  "status_transitions": {"finalized_at": 1775001660},
+  "total_tax_amounts": [{"amount": 1900, "inclusive": false, "taxable_amount": 10000, "tax_rate": "txr_19"}],
+  "lines": {"data": [{"id": "il_13", "description": "Annual Platform", "amount": 10000, "amount_excluding_tax": 10000, "quantity": 1, "period": {"start": 1775001600, "end": 1777593600}, "tax_amounts": [{"amount": 1900, "taxable_amount": 10000, "tax_rate": "txr_19"}]}]}
+}

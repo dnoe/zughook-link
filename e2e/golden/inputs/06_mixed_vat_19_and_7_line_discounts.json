@@ -1,0 +1,50 @@
+{
+  "id": "in_15_mixed_line_disc",
+  "number": "ZH-2026-0015",
+  "currency": "eur",
+  "created": 1775001600,
+  "status": "open",
+  "paid": false,
+  "collection_method": "send_invoice",
+  "due_date": 1776211200,
+  "subtotal": 15000,
+  "tax": 2025,
+  "total": 15525,
+  "amount_paid": 0,
+  "amount_remaining": 15525,
+  "customer": "cus_b2b_15",
+  "customer_name": "Medienwerk Berlin GmbH",
+  "customer_email": "ap@medienwerk-berlin.de",
+  "customer_address": {"line1": "Chausseestr. 30", "city": "Berlin", "postal_code": "10115", "country": "DE"},
+  "metadata": {"zh_buyer_ref": "PO-MIXDISC-15"},
+  "status_transitions": {"finalized_at": 1775001660},
+  "total_discount_amounts": [{"amount": 1500, "discount": "di_10pct"}],
+  "total_tax_amounts": [
+    {"amount": 1710, "inclusive": false, "taxable_amount": 9000, "tax_rate": "txr_19"},
+    {"amount": 315, "inclusive": false, "taxable_amount": 4500, "tax_rate": "txr_7"}
+  ],
+  "lines": {
+    "data": [
+      {
+        "id": "il_mix_19",
+        "description": "Cloud Platform (19%)",
+        "amount": 10000,
+        "amount_excluding_tax": 10000,
+        "quantity": 1,
+        "period": {"start": 1775001600, "end": 1777593600},
+        "tax_amounts": [{"amount": 1710, "inclusive": false, "taxable_amount": 9000, "tax_rate": "txr_19"}],
+        "discount_amounts": [{"amount": 1000, "discount": "di_10pct"}]
+      },
+      {
+        "id": "il_mix_7",
+        "description": "Digital Technical Manual (7%)",
+        "amount": 5000,
+        "amount_excluding_tax": 5000,
+        "quantity": 1,
+        "period": {"start": 1775001600, "end": 1777593600},
+        "tax_amounts": [{"amount": 315, "inclusive": false, "taxable_amount": 4500, "tax_rate": "txr_7"}],
+        "discount_amounts": [{"amount": 500, "discount": "di_10pct"}]
+      }
+    ]
+  }
+}

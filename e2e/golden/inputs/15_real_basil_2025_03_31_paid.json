@@ -1,0 +1,50 @@
+{
+  "id": "in_real_basil_paid",
+  "number": "ZH-2026-B001",
+  "currency": "eur",
+  "created": 1775001600,
+  "due_date": 1776211200,
+  "status": "paid",
+  "collection_method": "charge_automatically",
+  "subtotal": 4900,
+  "total": 4900,
+  "amount_paid": 4900,
+  "amount_remaining": 0,
+  "customer": "cus_basil_01",
+  "customer_name": "Elbe Software GmbH",
+  "customer_email": "buchhaltung@elbe-sw.de",
+  "customer_address": {"line1": "Jungfernstieg 14", "city": "Hamburg", "postal_code": "20354", "country": "DE"},
+  "custom_fields": [{"name": "Leitweg-ID", "value": "04011000-45"}],
+  "status_transitions": {"finalized_at": 1775001660, "paid_at": 1775001720},
+  "total_taxes": [
+    {"type": "tax_rate_details", "amount": 782, "tax_behavior": "inclusive", "taxable_amount": 4118, "tax_rate_details": {"tax_rate": "txr_basil_19"}}
+  ],
+  "payments": {
+    "data": [{
+      "status": "paid",
+      "status_transitions": {"paid_at": 1775001720},
+      "payment": {
+        "type": "payment_intent",
+        "charge": {
+          "billing_details": {"name": "Hanna Richter"},
+          "payment_method_details": {"type": "card", "card": {"brand": "mastercard", "last4": "5555"}}
+        }
+      }
+    }]
+  },
+  "lines": {
+    "data": [{
+      "id": "il_basil_1",
+      "description": "Growth Monthly",
+      "amount": 4900,
+      "quantity": 1,
+      "currency": "eur",
+      "period": {"start": 1775001600, "end": 1777593600},
+      "pricing": {"type": "price_details", "unit_amount_decimal": "4900", "price_details": {"price": "price_basil_1"}},
+      "parent": {"type": "subscription_item_details", "subscription_item_details": {"proration": false, "subscription_item": "si_1"}},
+      "taxes": [
+        {"type": "tax_rate_details", "amount": 782, "tax_behavior": "inclusive", "taxable_amount": 4118, "tax_rate_details": {"tax_rate": "txr_basil_19"}}
+      ]
+    }]
+  }
+}
