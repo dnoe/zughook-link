@@ -1,0 +1,33 @@
+{
+  "name": "@dnoe/zughook-link",
+  "version": "0.1.0",
+  "description": "Pre-flight EN 16931 / XRechnung 3.0.2 / ZUGFeRD 2.5.2 readiness CLI for Stripe Billing invoices",
+  "license": "MIT",
+  "bin": {
+    "zughook-link": "./bin/zughook-link.js"
+  },
+  "files": [
+    "bin/",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/dnoe/zughook-link.git"
+  },
+  "homepage": "https://zughook.dev",
+  "keywords": [
+    "xrechnung",
+    "zugferd",
+    "factur-x",
+    "en16931",
+    "stripe",
+    "e-invoice",
+    "kosit"
+  ],
+  "scripts": {
+    "test": "node --test test/wrapper.test.js"
+  }
+}

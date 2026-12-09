@@ -1,0 +1,117 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const { execFileSync } = require("node:child_process");
+const crypto = require("node:crypto");
+const fs = require("node:fs");
+const http = require("node:http");
+const os = require("node:os");
+const path = require("node:path");
+const test = require("node:test");
+
+const wrapper = require("../bin/zughook-link.js");
+const pkg = require("../package.json");
+
+test("resolveTarget maps supported OS/arch and rejects unsupported platforms", () => {
+  assert.deepEqual(wrapper.resolveTarget("darwin", "arm64", "0.1.0"), {
+    goos: "darwin",
+    goarch: "arm64",
+    ext: "tar.gz",
+    binName: "zughook-link",
+    assetName: "zughook-link_0.1.0_darwin_arm64.tar.gz",
+  });
+  assert.deepEqual(wrapper.resolveTarget("linux", "x64", "0.1.0"), {
+    goos: "linux",
+    goarch: "amd64",
+    ext: "tar.gz",
+    binName: "zughook-link",
+    assetName: "zughook-link_0.1.0_linux_amd64.tar.gz",
+  });
+  assert.deepEqual(wrapper.resolveTarget("win32", "x64", "0.1.0"), {
+    goos: "windows",
+    goarch: "amd64",
+    ext: "zip",
+    binName: "zughook-link.exe",
+    assetName: "zughook-link_0.1.0_windows_amd64.zip",
+  });
+  assert.throws(() => wrapper.resolveTarget("freebsd", "x64"), /Unsupported platform/);
+});
+
+test("parseChecksums and verifySha256 validate authentic and tampered payloads", () => {
+  const payload = Buffer.from("hello zughook binary");
+  const digest = crypto.createHash("sha256").update(payload).digest("hex");
+  const checksumText = `${digest}  zughook-link_0.1.0_linux_amd64.tar.gz\n` +
+    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  other.tar.gz\n";
+
+  const parsed = wrapper.parseChecksums(checksumText);
+  assert.equal(parsed.get("zughook-link_0.1.0_linux_amd64.tar.gz"), digest);
+
+  assert.equal(wrapper.verifySha256(payload, digest).ok, true);
+  assert.equal(wrapper.verifySha256(Buffer.from("tampered"), digest).ok, false);
+  assert.equal(wrapper.verifySha256(payload, "short").ok, false);
+});
+
+test("ensureBinary downloads, verifies SHA-256, caches, and forwards CLI exit code", { skip: process.platform === "win32" }, async () => {
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "zh-npm-test-"));
+  const stagingDir = path.join(workDir, "staging");
+  const cacheRoot = path.join(workDir, "cache");
+  fs.mkdirSync(stagingDir, { recursive: true });
+
+  const target = wrapper.resolveTarget(process.platform, process.arch, pkg.version);
+  const binScript = path.join(stagingDir, target.binName);
+  fs.writeFileSync(binScript, "#!/bin/sh\necho \"stub $*\"\nif [ \"$1\" = \"fail2\" ]; then exit 2; fi\n", { mode: 0o755 });
+
+  const archivePath = path.join(workDir, target.assetName);
+  execFileSync("tar", ["-czf", archivePath, "-C", stagingDir, target.binName]);
+  const archiveBuf = fs.readFileSync(archivePath);
+  const validSha = crypto.createHash("sha256").update(archiveBuf).digest("hex");
+
+  let serveTampered = false;
+  let downloadHits = 0;
+  const srv = http.createServer((req, res) => {
+    downloadHits++;
+    if (req.url === "/checksums.txt") {
+      res.end(`${validSha}  ${target.assetName}\n`);
+      return;
+    }
+    if (req.url === `/${target.assetName}`) {
+      res.end(serveTampered ? Buffer.from("corrupted tar bytes") : archiveBuf);
+      return;
+    }
+    res.statusCode = 404;
+    res.end("not found");
+  });
+
+  await new Promise((resolve) => srv.listen(0, "127.0.0.1", resolve));
+  const baseUrl = `http://127.0.0.1:${srv.address().port}`;
+
+  try {
+    // 1. Tampered archive MUST fail SHA-256 verification before extraction.
+    serveTampered = true;
+    await assert.rejects(
+      () => wrapper.ensureBinary({ baseUrl, cacheDir: path.join(cacheRoot, "bad") }),
+      /SHA-256 verification failed/
+    );
+
+    // 2. Valid archive downloads, extracts, caches, and avoids re-downloading on second call.
+    serveTampered = false;
+    downloadHits = 0;
+    const cacheDir = path.join(cacheRoot, "good");
+    const binPath1 = await wrapper.ensureBinary({ baseUrl, cacheDir });
+    assert.equal(fs.existsSync(binPath1), true);
+    assert.equal(downloadHits, 2);
+
+    const binPath2 = await wrapper.ensureBinary({ baseUrl, cacheDir });
+    assert.equal(binPath2, binPath1);
+    assert.equal(downloadHits, 2, "second ensureBinary call should hit disk cache");
+
+    // 3. runCLI forwards exit code 0 and exit code 2 accurately.
+    const code0 = await wrapper.runCLI(["ok"], { baseUrl, cacheDir });
+    assert.equal(code0, 0);
+    const code2 = await wrapper.runCLI(["fail2"], { baseUrl, cacheDir });
+    assert.equal(code2, 2);
+  } finally {
+    srv.close();
+    fs.rmSync(workDir, { recursive: true, force: true });
+  }
+});

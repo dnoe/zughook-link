@@ -43,3 +43,13 @@ jobs:
           go test -run=^$ -fuzz=FuzzReorderFlags -fuzztime=3s ./cmd/zughook-link
       - name: Run benchmark smoke tests
         run: go test -run=^$ -bench=. -benchtime=50ms ./...
+
+  npm-wrapper:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run @dnoe/zughook-link wrapper tests
+        run: node --test npm/test/wrapper.test.js

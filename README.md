@@ -10,11 +10,23 @@ Performs offline pre-flight EN 16931 / `BR-DE-*` linting, deterministic client-s
 
 ## Installation
 
+**1. Prebuilt binaries (macOS / Linux / Windows):**
+
+Download the archive for your OS/arch plus `checksums.txt` from [GitHub Releases](https://github.com/dnoe/zughook-link/releases).
+
+**2. Zero-dependency `npx` wrapper (Node 18+, verifies SHA-256 checksums):**
+
+```bash
+npx @dnoe/zughook-link check invoice.json
+```
+
+**3. Go toolchain or local build:**
+
 ```bash
 go install github.com/dnoe/zughook-link/cmd/zughook-link@latest
 ```
 
-Or build locally:
+Or build from source:
 
 ```bash
 go build -o zughook-link ./cmd/zughook-link
