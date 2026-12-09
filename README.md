@@ -1,8 +1,10 @@
 # `zughook-link`
 
-Open-source (MIT) pre-flight EN 16931 / XRechnung 3.0.2 / ZUGFeRD 2.5.2 readiness linter, client-side PII scrubber, Stripe customer metadata tagger, and preview CLI for Stripe Billing invoices.
+Official open-source (MIT) companion CLI for **[zughook.dev](https://zughook.dev)** — the hosted Stripe-to-EN 16931 webhook service that turns `invoice.finalized` events into KoSIT-verified ZUGFeRD 2.5.2 PDF/A-3b and XRechnung 3.0.2 XML without leaving Stripe Billing.
 
-Zero CGO dependencies. Single static binary.
+Performs offline pre-flight EN 16931 / `BR-DE-*` linting, deterministic client-side PII scrubbing, Stripe customer metadata tagging, and preview rendering with zero CGO dependencies in a single static binary.
+
+**[zughook.dev](https://zughook.dev)** (Interactive 3-Preset Live Diff Inspector) · **[Webhook Automation & Pricing](https://zughook.dev/start)** · **[Tenant Portal](https://zughook.dev/app)**
 
 ## Installation
 
@@ -70,6 +72,22 @@ Without `--api-key`, `preview` hits the rate-limited `/v1/sandbox/render` endpoi
 | `BT-48` | Buyer VAT ID | `invoice.customer_tax_ids[0]` -> `customer.metadata.zh_vat_id` |
 | `BG-26` (`BT-134`/`135`) | Line Billing Period | `lines.data[i].period.start` / `.end` (Unix UTC) |
 | `BT-72` | Delivery / Supply Date | `invoice.period_end` -> `invoice.status_transitions.finalized_at` |
+
+## Hosted Webhook Service (`zughook.dev`)
+
+`zughook-link` handles offline structural/arithmetic linting, local PII scrubbing, and Stripe customer metadata tagging, while **[zughook.dev](https://zughook.dev)** automates every production Stripe `invoice.finalized` webhook with official KoSIT (`2026-08-31`) validation, ZUGFeRD 2.5.2 / Factur-X 1.09 PDF/A-3b embedding, XRechnung 3.0.2 XML generation, and zero-PII ledger delivery.
+
+- **Interactive Live Diff Inspector:** [https://zughook.dev/#inspector](https://zughook.dev/#inspector)
+- **Hosted Webhook Plans (`Starter $19/mo`, `Growth $49/mo`):** [https://zughook.dev/start](https://zughook.dev/start)
+- **Tenant Portal (Seller Profile & API Keys):** [https://zughook.dev/app](https://zughook.dev/app)
+
+### Engineering & Error-Code Guides
+
+- [`BR-CO-15`: Fixing Stripe Tax-Inclusive 1-Cent Rounding Drift](https://zughook.dev/errors/br-co-15-stripe-tax-inclusive-rounding)
+- [`BR-DE-15`: Mapping Stripe Custom Fields & Metadata to `Leitweg-ID` (`BT-10`)](https://zughook.dev/errors/br-de-15-stripe-leitweg-id-custom-fields)
+- [`BG-26` & `BR-27`: Stripe Subscription Proration Periods & Negative Lines](https://zughook.dev/errors/bg-26-stripe-subscription-proration-dates)
+- [ZUGFeRD 2.5.2 PDF/A-3 on Stripe Without Switching to a Merchant of Record](https://zughook.dev/guides/stripe-zugferd-pdf-a3-without-switching-to-merchant-of-record)
+- [XRechnung 3.0.2 vs 4.0 (`EN 16931-1:2026`) SaaS Readiness Checklist](https://zughook.dev/guides/xrechnung-3-0-vs-4-0-en16931-2026-saas-checklist)
 
 ## Legal Notice
 
