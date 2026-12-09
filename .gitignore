@@ -1,0 +1,8 @@
+# Binaries and build output
+/zughook-link
+/dist/
+*.exe
+out.pdf
+out.xml
+kosit-report.html
+.DS_Store

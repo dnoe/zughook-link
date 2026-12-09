@@ -1,0 +1,319 @@
+package main
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/dnoe/zughook-link/internal/client"
+	"github.com/dnoe/zughook-link/internal/lint"
+	"github.com/dnoe/zughook-link/internal/scrub"
+	"github.com/dnoe/zughook-link/internal/stripeapi"
+)
+
+var (
+	version = "0.1.0"
+	commit  = "dev"
+)
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+}
+
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		printUsage(stderr)
+		return 1
+	}
+
+	switch args[0] {
+	case "check":
+		return cmdCheck(args[1:], stdin, stdout, stderr)
+	case "scrub":
+		return cmdScrub(args[1:], stdin, stdout, stderr)
+	case "tag":
+		return cmdTag(args[1:], stdout, stderr)
+	case "preview":
+		return cmdPreview(args[1:], stdin, stdout, stderr)
+	case "version", "--version", "-v":
+		fmt.Fprintf(stdout, "zughook-link %s (%s)\n", version, commit)
+		return 0
+	case "help", "-h", "--help":
+		printUsage(stdout)
+		return 0
+	default:
+		fmt.Fprintf(stderr, "unknown subcommand %q\n\n", args[0])
+		printUsage(stderr)
+		return 1
+	}
+}
+
+func printUsage(w io.Writer) {
+	fmt.Fprintln(w, `zughook-link — Stripe to EN 16931 / XRechnung 3.0.2 / ZUGFeRD 2.5.2 readiness CLI
+
+Usage:
+  zughook-link check <invoice.json | in_xxx | -> [--json]
+  zughook-link scrub <invoice.json | -> [-o <scrubbed.json>]
+  zughook-link tag --customer <cus_xxx> --buyer-ref <leitweg_or_po> [--vat-id <DE...>]
+  zughook-link preview <invoice.json | -> [--profile zugferd-2.5|xrechnung-3.0|factur-x-1.09] [--scrub] [--api-key <zh_live_...>] [--api-url <url>] [-o <dir>]
+  zughook-link version`)
+}
+
+func readInput(target string, stdin io.Reader) ([]byte, error) {
+	if target == "-" {
+		return io.ReadAll(io.LimitReader(stdin, 16<<20))
+	}
+	return os.ReadFile(target)
+}
+
+func cmdCheck(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("check", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	jsonOut := fs.Bool("json", false, "output JSON report")
+	if err := fs.Parse(reorderFlags(args)); err != nil {
+		return 1
+	}
+	if fs.NArg() != 1 {
+		fmt.Fprintln(stderr, "usage: zughook-link check <invoice.json | in_xxx | -> [--json]")
+		return 1
+	}
+	target := fs.Arg(0)
+
+	var raw []byte
+	var err error
+	if strings.HasPrefix(target, "in_") {
+		apiKey := strings.TrimSpace(os.Getenv("STRIPE_API_KEY"))
+		if apiKey == "" {
+			fmt.Fprintln(stderr, "error: STRIPE_API_KEY must be set in env when checking a live Stripe invoice ID (in_...)")
+			return 1
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		raw, err = stripeapi.NewClient(apiKey).FetchInvoice(ctx, target)
+	} else {
+		raw, err = readInput(target, stdin)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "error reading invoice: %v\n", err)
+		return 1
+	}
+
+	rep, err := lint.CheckJSON(raw)
+	if err != nil {
+		fmt.Fprintf(stderr, "error checking invoice: %v\n", err)
+		return 1
+	}
+
+	if *jsonOut {
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(rep)
+	} else {
+		printHumanReport(stdout, rep)
+	}
+
+	if !rep.Ready {
+		return 2
+	}
+	return 0
+}
+
+func printHumanReport(w io.Writer, rep *lint.Report) {
+	status := "READY"
+	if !rep.Ready {
+		status = "BLOCKED"
+	}
+	fmt.Fprintf(w, "Invoice %s (%s) — %s (%d checks, %d errors, %d warnings)\n",
+		nonEmpty(rep.InvoiceNumber, rep.InvoiceID),
+		nonEmpty(rep.CustomerID, "cus_unknown"),
+		status,
+		rep.ChecksRun,
+		rep.ErrorCount,
+		rep.WarningCount,
+	)
+	if rep.BuyerRef != "" {
+		fmt.Fprintf(w, "  BT-10 BuyerRef: %s (from %s)\n", rep.BuyerRef, rep.BuyerRefSource)
+	}
+	for _, f := range rep.Findings {
+		fmt.Fprintf(w, "  [%s] %s (%s) %s: %s\n", strings.ToUpper(string(f.Severity)), f.RuleID, f.Term, f.Field, f.Message)
+		if f.FixCommand != "" {
+			fmt.Fprintf(w, "        Fix: %s\n", f.FixCommand)
+		}
+	}
+}
+
+func cmdScrub(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("scrub", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	outPath := fs.String("o", "", "output file path (defaults to stdout)")
+	if err := fs.Parse(reorderFlags(args)); err != nil {
+		return 1
+	}
+	if fs.NArg() != 1 {
+		fmt.Fprintln(stderr, "usage: zughook-link scrub <invoice.json | -> [-o <scrubbed.json>]")
+		return 1
+	}
+	raw, err := readInput(fs.Arg(0), stdin)
+	if err != nil {
+		fmt.Fprintf(stderr, "error reading input: %v\n", err)
+		return 1
+	}
+	scrubbed, err := scrub.ScrubJSON(raw)
+	if err != nil {
+		fmt.Fprintf(stderr, "error scrubbing JSON: %v\n", err)
+		return 1
+	}
+	if *outPath != "" {
+		if err := os.WriteFile(*outPath, scrubbed, 0600); err != nil {
+			fmt.Fprintf(stderr, "error writing %s: %v\n", *outPath, err)
+			return 1
+		}
+		fmt.Fprintf(stderr, "Wrote scrubbed invoice JSON to %s\n", *outPath)
+		return 0
+	}
+	_, _ = stdout.Write(scrubbed)
+	return 0
+}
+
+func cmdTag(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("tag", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	customerID := fs.String("customer", "", "Stripe customer ID (cus_...)")
+	buyerRef := fs.String("buyer-ref", "", "BT-10 Buyer Reference (Leitweg-ID or PO #)")
+	vatID := fs.String("vat-id", "", "Optional buyer VAT ID (BT-48)")
+	baseURL := fs.String("stripe-api-url", "", "Override Stripe API base URL")
+	if err := fs.Parse(args); err != nil {
+		return 1
+	}
+	if strings.TrimSpace(*customerID) == "" || (strings.TrimSpace(*buyerRef) == "" && strings.TrimSpace(*vatID) == "") {
+		fmt.Fprintln(stderr, "usage: zughook-link tag --customer <cus_xxx> --buyer-ref <leitweg_or_po> [--vat-id <DE...>]")
+		return 1
+	}
+	if strings.TrimSpace(*buyerRef) != "" && strings.Count(strings.TrimSpace(*buyerRef), "-") == 2 {
+		if err := lint.ValidateLeitwegID(*buyerRef); err != nil {
+			fmt.Fprintf(stderr, "invalid Leitweg-ID: %v\n", err)
+			return 2
+		}
+	}
+	apiKey := strings.TrimSpace(os.Getenv("STRIPE_API_KEY"))
+	sc := stripeapi.NewClient(apiKey)
+	if *baseURL != "" {
+		sc.BaseURL = *baseURL
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := sc.TagCustomer(ctx, *customerID, *buyerRef, *vatID); err != nil {
+		fmt.Fprintf(stderr, "error tagging Stripe customer: %v\n", err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "Tagged Stripe customer %s (zh_buyer_ref=%q, zh_vat_id=%q)\n", *customerID, *buyerRef, *vatID)
+	return 0
+}
+
+func cmdPreview(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("preview", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	profile := fs.String("profile", "zugferd-2.5", "output profile: zugferd-2.5 | xrechnung-3.0 | factur-x-1.09")
+	doScrub := fs.Bool("scrub", false, "scrub customer PII locally before sending to API")
+	apiKey := fs.String("api-key", strings.TrimSpace(os.Getenv("ZUGHOOK_API_KEY")), "zughook API key (zh_live_...)")
+	apiURL := fs.String("api-url", strings.TrimSpace(os.Getenv("ZUGHOOK_API_URL")), "zughook API base URL")
+	outDir := fs.String("o", ".", "output directory for rendered artifacts")
+	if err := fs.Parse(reorderFlags(args)); err != nil {
+		return 1
+	}
+	if fs.NArg() != 1 {
+		fmt.Fprintln(stderr, "usage: zughook-link preview <invoice.json | -> [--profile zugferd-2.5|xrechnung-3.0] [--scrub] [--api-key <zh_live_...>]")
+		return 1
+	}
+
+	raw, err := readInput(fs.Arg(0), stdin)
+	if err != nil {
+		fmt.Fprintf(stderr, "error reading invoice: %v\n", err)
+		return 1
+	}
+	if *doScrub {
+		raw, err = scrub.ScrubJSON(raw)
+		if err != nil {
+			fmt.Fprintf(stderr, "error scrubbing invoice: %v\n", err)
+			return 1
+		}
+	}
+
+	c := client.New(*apiURL, *apiKey)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	resp, err := c.Render(ctx, *profile, raw)
+	if err != nil {
+		fmt.Fprintf(stderr, "preview render failed: %v\n", err)
+		return 1
+	}
+
+	docBytes, err := base64.StdEncoding.DecodeString(resp.DocumentB64)
+	if err != nil {
+		fmt.Fprintf(stderr, "invalid base64 document in response: %v\n", err)
+		return 1
+	}
+
+	if err := os.MkdirAll(*outDir, 0755); err != nil {
+		fmt.Fprintf(stderr, "error creating output directory: %v\n", err)
+		return 1
+	}
+
+	outName := "out.pdf"
+	if strings.HasSuffix(strings.ToLower(resp.Filename), ".xml") || strings.Contains(resp.ContentType, "xml") {
+		outName = "out.xml"
+	}
+	docPath := filepath.Join(*outDir, outName)
+	if err := os.WriteFile(docPath, docBytes, 0644); err != nil {
+		fmt.Fprintf(stderr, "error writing %s: %v\n", docPath, err)
+		return 1
+	}
+
+	reportPath := filepath.Join(*outDir, "kosit-report.html")
+	if err := os.WriteFile(reportPath, []byte(resp.KoSITReportHTML), 0644); err != nil {
+		fmt.Fprintf(stderr, "error writing %s: %v\n", reportPath, err)
+		return 1
+	}
+
+	fmt.Fprintf(stdout, "KoSIT Verdict: %s | Profile: %s | Saved: %s, %s (%dms)\n",
+		resp.KoSITStatus, resp.Profile, docPath, reportPath, resp.DurationMs)
+	if *apiKey == "" {
+		fmt.Fprintln(stdout, "Automate every Stripe invoice.finalized webhook in production ($19/mo): https://zughook.dev/start")
+	}
+	if !resp.KoSITAcceptable {
+		return 2
+	}
+	return 0
+}
+
+// reorderFlags lets flags appear after positional args (e.g., "check file.json --json").
+func reorderFlags(args []string) []string {
+	var flags, pos []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if strings.HasPrefix(a, "-") && a != "-" {
+			flags = append(flags, a)
+			if !strings.Contains(a, "=") && a != "--json" && a != "-json" && a != "--scrub" && a != "-scrub" && i+1 < len(args) {
+				i++
+				flags = append(flags, args[i])
+			}
+		} else {
+			pos = append(pos, a)
+		}
+	}
+	return append(flags, pos...)
+}
+
+func nonEmpty(a, b string) string {
+	if strings.TrimSpace(a) != "" {
+		return a
+	}
+	return b
+}

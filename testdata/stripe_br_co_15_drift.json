@@ -1,0 +1,104 @@
+{
+  "id": "in_1QDriftBRCO15001",
+  "number": "INV-2026-0412",
+  "currency": "eur",
+  "created": 1775001600,
+  "period_start": 1775001600,
+  "period_end": 1777593600,
+  "status": "open",
+  "paid": false,
+  "subtotal": 12495,
+  "tax": 1995,
+  "total": 12495,
+  "amount_paid": 0,
+  "amount_remaining": 12495,
+  "customer": "cus_DriftTest9001",
+  "customer_name": "Kanzlei Dr. Weber & Partner mbB",
+  "customer_email": "buchhaltung@weber-kanzlei.de",
+  "customer_address": {
+    "line1": "Friedrichstraße 114A",
+    "city": "Berlin",
+    "postal_code": "10117",
+    "country": "DE"
+  },
+  "customer_tax_ids": [
+    {"type": "eu_vat", "value": "DE298114720"}
+  ],
+  "metadata": {
+    "zh_buyer_ref": "04011000-1234512345-06"
+  },
+  "status_transitions": {
+    "finalized_at": 1775001660
+  },
+  "total_discount_amounts": [
+    {"amount": 2205, "discount": "di_15pct"}
+  ],
+  "total_tax_amounts": [
+    {
+      "amount": 1995,
+      "inclusive": true,
+      "tax_rate": {
+        "id": "txr_de_19_incl",
+        "percentage": 19.0,
+        "inclusive": true,
+        "display_name": "MwSt",
+        "country": "DE"
+      }
+    }
+  ],
+  "lines": {
+    "data": [
+      {
+        "id": "il_seat_pro_1",
+        "description": "Pro Workspace Seat (Alice) — Tax Inclusive",
+        "amount": 4900,
+        "quantity": 1,
+        "currency": "eur",
+        "period": {"start": 1775001600, "end": 1777593600},
+        "price": {
+          "id": "price_49eur_incl",
+          "unit_amount": 4900,
+          "tax_behavior": "inclusive",
+          "currency": "eur"
+        },
+        "tax_rates": [
+          {"id": "txr_de_19_incl", "percentage": 19.0, "inclusive": true}
+        ]
+      },
+      {
+        "id": "il_seat_pro_2",
+        "description": "Pro Workspace Seat (Bob) — Tax Inclusive",
+        "amount": 4900,
+        "quantity": 1,
+        "currency": "eur",
+        "period": {"start": 1775001600, "end": 1777593600},
+        "price": {
+          "id": "price_49eur_incl",
+          "unit_amount": 4900,
+          "tax_behavior": "inclusive",
+          "currency": "eur"
+        },
+        "tax_rates": [
+          {"id": "txr_de_19_incl", "percentage": 19.0, "inclusive": true}
+        ]
+      },
+      {
+        "id": "il_seat_pro_3",
+        "description": "Pro Workspace Seat (Carol) — Tax Inclusive",
+        "amount": 4900,
+        "quantity": 1,
+        "currency": "eur",
+        "period": {"start": 1775001600, "end": 1777593600},
+        "price": {
+          "id": "price_49eur_incl",
+          "unit_amount": 4900,
+          "tax_behavior": "inclusive",
+          "currency": "eur"
+        },
+        "tax_rates": [
+          {"id": "txr_de_19_incl", "percentage": 19.0, "inclusive": true}
+        ]
+      }
+    ]
+  }
+}

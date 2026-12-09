@@ -1,0 +1,76 @@
+{
+  "id": "in_1QProrationBroken02",
+  "number": "INV-2026-0413",
+  "currency": "eur",
+  "created": 1775606400,
+  "period_start": 1775001600,
+  "period_end": 1777593600,
+  "status": "open",
+  "paid": false,
+  "subtotal": 2450,
+  "tax": 466,
+  "total": 2916,
+  "amount_paid": 0,
+  "amount_remaining": 2916,
+  "customer": "cus_ProrationCorp88",
+  "customer_name": "Nordwerk Logistics AG",
+  "customer_email": "invoices@nordwerk-ag.de",
+  "customer_address": {
+    "line1": "Am Sandtorkai 77",
+    "city": "Hamburg",
+    "postal_code": "20457",
+    "country": "DE"
+  },
+  "customer_tax_ids": [
+    {"type": "eu_vat", "value": "DE314159265"}
+  ],
+  "status_transitions": {
+    "finalized_at": 1775606412
+  },
+  "total_tax_amounts": [
+    {
+      "amount": 466,
+      "inclusive": false,
+      "tax_rate": {
+        "id": "txr_de_19_excl",
+        "percentage": 19.0,
+        "inclusive": false,
+        "display_name": "USt",
+        "country": "DE"
+      }
+    }
+  ],
+  "lines": {
+    "data": [
+      {
+        "id": "il_downgrade_credit",
+        "description": "Unused time on 5x Enterprise Seats after 08 Apr 2026",
+        "amount": -4950,
+        "quantity": 1,
+        "proration": true,
+        "currency": "eur",
+        "price": {
+          "id": "price_ent",
+          "unit_amount": -4950,
+          "tax_behavior": "exclusive",
+          "currency": "eur"
+        }
+      },
+      {
+        "id": "il_upgrade_charge",
+        "description": "Remaining time on 3x Team Seats after 08 Apr 2026",
+        "amount": 7400,
+        "quantity": 1,
+        "proration": true,
+        "currency": "eur",
+        "period": {"start": 1775606400, "end": 1777593600},
+        "price": {
+          "id": "price_team",
+          "unit_amount": 7400,
+          "tax_behavior": "exclusive",
+          "currency": "eur"
+        }
+      }
+    ]
+  }
+}

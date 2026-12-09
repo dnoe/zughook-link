@@ -1,0 +1,52 @@
+{
+  "id": "in_1QMissingRefs03",
+  "number": "INV-2026-0414",
+  "currency": "eur",
+  "created": 1775692800,
+  "period_start": 1775692800,
+  "period_end": 1778284800,
+  "status": "open",
+  "paid": false,
+  "subtotal": 19900,
+  "tax": 3781,
+  "total": 23681,
+  "customer": "cus_PublicSector404",
+  "customer_name": "Landesbetrieb Digitalisierung",
+  "customer_email": "",
+  "customer_address": {
+    "line1": "Schloßstraße 10",
+    "city": "",
+    "postal_code": "",
+    "country": "DE"
+  },
+  "seller_profile": {
+    "legal_name": "Acme SaaS GmbH",
+    "seller_contact_name": "",
+    "seller_phone": "",
+    "seller_email": "billing@acmesaas.de",
+    "seller_iban": "DE89370400440532013000"
+  },
+  "status_transitions": {
+    "finalized_at": 1775692810
+  },
+  "total_tax_amounts": [
+    {
+      "amount": 3781,
+      "inclusive": false,
+      "tax_rate": {"id": "txr_de_19", "percentage": 19.0, "inclusive": false}
+    }
+  ],
+  "lines": {
+    "data": [
+      {
+        "id": "il_gov_annual",
+        "description": "GovCloud API Access",
+        "amount": 19900,
+        "quantity": 1,
+        "currency": "eur",
+        "period": {"start": 1775692800, "end": 1778284800},
+        "price": {"id": "price_gov", "unit_amount": 19900, "tax_behavior": "exclusive", "currency": "eur"}
+      }
+    ]
+  }
+}
