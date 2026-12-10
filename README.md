@@ -6,7 +6,7 @@ Official open-source (MIT) companion CLI for **[zughook.dev](https://zughook.dev
 
 Performs offline pre-flight EN 16931 / `BR-DE-*` linting, deterministic client-side PII scrubbing, Stripe customer metadata tagging, and preview rendering with zero CGO dependencies in a single static binary.
 
-**[zughook.dev](https://zughook.dev)** (Interactive 3-Preset Live Diff Inspector) · **[Webhook Automation & Pricing](https://zughook.dev/start)** · **[Tenant Portal](https://zughook.dev/app)**
+**[zughook.dev](https://zughook.dev)** (Interactive 3-Preset Live Diff Inspector) · **[Webhook Automation & Pricing](https://zughook.dev/start)** · **[Tenant Portal](https://zughook.dev/app)** · **[LLMs.txt](https://zughook.dev/llms.txt)**
 
 ## Installation
 
