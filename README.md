@@ -14,9 +14,11 @@ Performs offline pre-flight EN 16931 / `BR-DE-*` linting, deterministic client-s
 
 Download the archive for your OS/arch plus `checksums.txt` from [GitHub Releases](https://github.com/dnoe/zughook-link/releases).
 
-**2. Zero-dependency `npx` wrapper (Node 18+, verifies SHA-256 checksums):**
+**2. Zero-dependency Homebrew or `npx` wrapper (Node 18+, verifies SHA-256 checksums):**
 
 ```bash
+brew install dnoe/tap/zughook-link
+# or
 npx @dnoe/zughook-link check invoice.json
 ```
 
@@ -115,8 +117,15 @@ Verifies `/healthz`, `/v1/profiles`, unauthenticated `/statusz`/`/varz`/`/v1/ren
 
 `zughook-link` handles offline structural/arithmetic linting, local PII scrubbing, and Stripe customer metadata tagging, while **[zughook.dev](https://zughook.dev)** automates every production Stripe `invoice.finalized` webhook with official KoSIT (`2026-08-31`) validation, ZUGFeRD 2.5.2 / Factur-X 1.09 PDF/A-3b embedding, XRechnung 3.0.2 XML generation, and zero-PII ledger delivery.
 
+| Capability | `zughook-link` (MIT CLI, `$0`) | `zughook.dev` Hosted Sidecar |
+| --- | --- | --- |
+| Best for | Offline EN 16931 CI checks (`check`), client-side PII scrubbing (`scrub`) & bulk Stripe `Leitweg-ID` tagging (`tag`) | Automated live Stripe `invoice.finalized` webhooks, PDF/A-3b + XML assembly & KoSIT `2026-08-31` certification |
+| Stack Overhead | Zero JVM dependencies locally | Managed KoSIT worker, `BR-CO-15` 1-cent drift reconciliation & dead-letter replay |
+| Pricing | `$0` (MIT open source) | `$0/mo` Sandbox (25 watermarked/mo); `$19/mo` (`$190/yr`) Starter (250 incl); `$49/mo` (`$490/yr`) Growth (2,500 incl); `$149/mo` (`$1,490/yr`) Scale (15,000 incl) |
+
 - **Interactive Live Diff Inspector:** [https://zughook.dev/#inspector](https://zughook.dev/#inspector)
-- **Hosted Webhook Plans (`Starter $19/mo`, `Growth $49/mo`):** [https://zughook.dev/start](https://zughook.dev/start)
+- **Hosted Webhook Plans (`$0 Sandbox`, `$19/mo Starter`, `$49/mo Growth`):** [https://zughook.dev/start](https://zughook.dev/start)
+- **zughook vs. Merchant of Record & Self-Hosted KoSIT:** [https://zughook.dev/guides/zughook-vs-merchant-of-record-self-hosted-kosit](https://zughook.dev/guides/zughook-vs-merchant-of-record-self-hosted-kosit)
 - **Tenant Portal (Seller Profile & API Keys):** [https://zughook.dev/app](https://zughook.dev/app)
 
 ### Engineering & Error-Code Guides
