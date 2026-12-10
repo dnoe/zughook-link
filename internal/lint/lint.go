@@ -409,6 +409,21 @@ func CheckJSON(data []byte) (*Report, error) {
 	return CheckInvoice(&inv), nil
 }
 
+var validCustomerIDRe = regexp.MustCompile(`^cus_[A-Za-z0-9]{1,64}$`)
+
+func safeCustomerArg(custID string) string {
+	s := strings.TrimSpace(custID)
+	if validCustomerIDRe.MatchString(s) {
+		return s
+	}
+	return "cus_xxx"
+}
+
+func shellQuotePOSIX(s string) string {
+	s = strings.ReplaceAll(s, "\x00", "")
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
 // CheckInvoice runs 14 deterministic EN 16931 / BR-DE readiness checks against a parsed StripeInvoice.
 func CheckInvoice(inv *StripeInvoice) *Report {
 	normalizeStripeInvoice(inv)
@@ -435,10 +450,7 @@ func CheckInvoice(inv *StripeInvoice) *Report {
 		Findings:      []Finding{},
 	}
 
-	cusArg := custID
-	if cusArg == "" {
-		cusArg = "cus_xxx"
-	}
+	cusArg := safeCustomerArg(custID)
 
 	// 1. BR-01 / BT-1: Invoice Number or ID
 	if strings.TrimSpace(inv.Number) == "" && strings.TrimSpace(inv.ID) == "" {
@@ -494,7 +506,7 @@ func CheckInvoice(inv *StripeInvoice) *Report {
 			Severity:   SeverityError,
 			Field:      "metadata.zh_buyer_ref",
 			Message:    msg,
-			FixCommand: fmt.Sprintf(`zughook-link tag --customer %s --buyer-ref %s`, cusArg, suggestedVal),
+			FixCommand: fmt.Sprintf(`zughook-link tag --customer %s --buyer-ref %s`, cusArg, shellQuotePOSIX(suggestedVal)),
 		})
 	} else if strings.Contains(strings.ToLower(buyerRefSource), "leitweg") || IsLeitwegID(buyerRef) {
 		if err := ValidateLeitwegID(buyerRef); err != nil {
@@ -721,7 +733,7 @@ func CheckInvoice(inv *StripeInvoice) *Report {
 				Severity:   SeverityError,
 				Field:      "customer_tax_ids",
 				Message:    msg,
-				FixCommand: fmt.Sprintf(`zughook-link tag --customer %s --vat-id %s`, cusArg, suggested),
+				FixCommand: fmt.Sprintf(`zughook-link tag --customer %s --vat-id %s`, cusArg, shellQuotePOSIX(suggested)),
 			})
 		}
 	}

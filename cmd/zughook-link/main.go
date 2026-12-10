@@ -19,7 +19,7 @@ import (
 )
 
 var (
-	version = "0.2.0"
+	version = "0.2.1"
 	commit  = "dev"
 )
 
@@ -274,7 +274,7 @@ func cmdPreview(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	if err := os.MkdirAll(*outDir, 0755); err != nil {
+	if err := os.MkdirAll(*outDir, 0700); err != nil {
 		fmt.Fprintf(stderr, "error creating output directory: %v\n", err)
 		return 1
 	}
@@ -284,13 +284,13 @@ func cmdPreview(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		outName = "out.xml"
 	}
 	docPath := filepath.Join(*outDir, outName)
-	if err := os.WriteFile(docPath, docBytes, 0644); err != nil {
+	if err := os.WriteFile(docPath, docBytes, 0600); err != nil {
 		fmt.Fprintf(stderr, "error writing %s: %v\n", docPath, err)
 		return 1
 	}
 
 	reportPath := filepath.Join(*outDir, "kosit-report.html")
-	if err := os.WriteFile(reportPath, []byte(resp.KoSITReportHTML), 0644); err != nil {
+	if err := os.WriteFile(reportPath, []byte(resp.KoSITReportHTML), 0600); err != nil {
 		fmt.Fprintf(stderr, "error writing %s: %v\n", reportPath, err)
 		return 1
 	}

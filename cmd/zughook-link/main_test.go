@@ -261,19 +261,28 @@ func TestCmdPreviewVariants(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	// Sandbox PDF mode with upsell line.
-	tmpDir := t.TempDir()
+	// Sandbox PDF mode with upsell line (and verify 0700/0600 permissions).
+	tmpDir := filepath.Join(t.TempDir(), "nested-out")
 	out.Reset()
 	errBuf.Reset()
 	code := run([]string{"preview", "../../testdata/stripe_br_co_15_drift.json", "--scrub", "--api-url", srv.URL, "-o", tmpDir}, strings.NewReader(""), &out, &errBuf)
 	if code != 0 || !strings.Contains(out.String(), "https://zughook.dev/start") {
 		t.Fatalf("preview PDF failed (%d): out=%s err=%s", code, out.String(), errBuf.String())
 	}
-	if _, err := os.Stat(filepath.Join(tmpDir, "out.pdf")); err != nil {
-		t.Fatalf("expected out.pdf: %v", err)
+	if info, err := os.Stat(tmpDir); err != nil {
+		t.Fatalf("expected outDir: %v", err)
+	} else if info.Mode().Perm()&0077 != 0 {
+		t.Fatalf("expected 0700 permissions on preview dir, got %o", info.Mode().Perm())
 	}
-	if _, err := os.Stat(filepath.Join(tmpDir, "kosit-report.html")); err != nil {
+	if info, err := os.Stat(filepath.Join(tmpDir, "out.pdf")); err != nil {
+		t.Fatalf("expected out.pdf: %v", err)
+	} else if info.Mode().Perm()&0077 != 0 {
+		t.Fatalf("expected 0600 permissions on out.pdf, got %o", info.Mode().Perm())
+	}
+	if info, err := os.Stat(filepath.Join(tmpDir, "kosit-report.html")); err != nil {
 		t.Fatalf("expected kosit-report.html: %v", err)
+	} else if info.Mode().Perm()&0077 != 0 {
+		t.Fatalf("expected 0600 permissions on kosit-report.html, got %o", info.Mode().Perm())
 	}
 
 	// Authenticated XML mode (no upsell line) via stdin + --api-key.
