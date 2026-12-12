@@ -240,6 +240,7 @@ type SellerProfile struct {
 	IBAN             string `json:"seller_iban,omitempty"`
 	VATID            string `json:"seller_vat_id,omitempty"`
 	TaxNumber        string `json:"seller_tax_number,omitempty"`
+	ExemptionText    string `json:"exemption_text,omitempty"`
 	Country          string `json:"country,omitempty"`
 	Kleinunternehmer bool   `json:"kleinunternehmer,omitempty"`
 }
@@ -264,6 +265,35 @@ var (
 	leitweg2PartRe = regexp.MustCompile(`^\d{2,12}-\d{2}$`)
 	isoDateRe      = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 	vatIDRe        = regexp.MustCompile(`^[A-Z]{2}[0-9A-Za-z+*]{2,14}$`)
+	ibanShapeRe    = regexp.MustCompile(`^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$`)
+	emailRe        = regexp.MustCompile(`^[^@\s,;]+@([^@.\s,;]+\.)+[^@.\s,;]+$`)
+	iso3166Alpha2  = map[string]bool{
+		"AD": true, "AE": true, "AF": true, "AG": true, "AI": true, "AL": true, "AM": true, "AO": true, "AQ": true, "AR": true, "AS": true, "AT": true, "AU": true, "AW": true, "AX": true, "AZ": true,
+		"BA": true, "BB": true, "BD": true, "BE": true, "BF": true, "BG": true, "BH": true, "BI": true, "BJ": true, "BL": true, "BM": true, "BN": true, "BO": true, "BQ": true, "BR": true, "BS": true, "BT": true, "BV": true, "BW": true, "BY": true, "BZ": true,
+		"CA": true, "CC": true, "CD": true, "CF": true, "CG": true, "CH": true, "CI": true, "CK": true, "CL": true, "CM": true, "CN": true, "CO": true, "CR": true, "CU": true, "CV": true, "CW": true, "CX": true, "CY": true, "CZ": true,
+		"DE": true, "DJ": true, "DK": true, "DM": true, "DO": true, "DZ": true,
+		"EC": true, "EE": true, "EG": true, "EH": true, "ER": true, "ES": true, "ET": true,
+		"FI": true, "FJ": true, "FK": true, "FM": true, "FO": true, "FR": true,
+		"GA": true, "GB": true, "GD": true, "GE": true, "GF": true, "GG": true, "GH": true, "GI": true, "GL": true, "GM": true, "GN": true, "GP": true, "GQ": true, "GR": true, "GS": true, "GT": true, "GU": true, "GW": true, "GY": true,
+		"HK": true, "HM": true, "HN": true, "HR": true, "HT": true, "HU": true,
+		"ID": true, "IE": true, "IL": true, "IM": true, "IN": true, "IO": true, "IQ": true, "IR": true, "IS": true, "IT": true,
+		"JE": true, "JM": true, "JO": true, "JP": true,
+		"KE": true, "KG": true, "KH": true, "KI": true, "KM": true, "KN": true, "KP": true, "KR": true, "KW": true, "KY": true, "KZ": true,
+		"LA": true, "LB": true, "LC": true, "LI": true, "LK": true, "LR": true, "LS": true, "LT": true, "LU": true, "LV": true, "LY": true,
+		"MA": true, "MC": true, "MD": true, "ME": true, "MF": true, "MG": true, "MH": true, "MK": true, "ML": true, "MM": true, "MN": true, "MO": true, "MP": true, "MQ": true, "MR": true, "MS": true, "MT": true, "MU": true, "MV": true, "MW": true, "MX": true, "MY": true, "MZ": true,
+		"NA": true, "NC": true, "NE": true, "NF": true, "NG": true, "NI": true, "NL": true, "NO": true, "NP": true, "NR": true, "NU": true, "NZ": true,
+		"OM": true,
+		"PA": true, "PE": true, "PF": true, "PG": true, "PH": true, "PK": true, "PL": true, "PM": true, "PN": true, "PR": true, "PS": true, "PT": true, "PW": true, "PY": true,
+		"QA": true,
+		"RE": true, "RO": true, "RS": true, "RU": true, "RW": true,
+		"SA": true, "SB": true, "SC": true, "SD": true, "SE": true, "SG": true, "SH": true, "SI": true, "SJ": true, "SK": true, "SL": true, "SM": true, "SN": true, "SO": true, "SR": true, "SS": true, "ST": true, "SV": true, "SX": true, "SY": true, "SZ": true,
+		"TC": true, "TD": true, "TF": true, "TG": true, "TH": true, "TJ": true, "TK": true, "TL": true, "TM": true, "TN": true, "TO": true, "TR": true, "TT": true, "TV": true, "TW": true, "TZ": true,
+		"UA": true, "UG": true, "UM": true, "US": true, "UY": true, "UZ": true,
+		"VA": true, "VC": true, "VE": true, "VG": true, "VI": true, "VN": true, "VU": true,
+		"WF": true, "WS": true,
+		"YE": true, "YT": true,
+		"ZA": true, "ZM": true, "ZW": true,
+	}
 	euCountries    = map[string]bool{
 		"AT": true, "BE": true, "BG": true, "CY": true, "CZ": true,
 		"DE": true, "DK": true, "EE": true, "EL": true, "ES": true,
@@ -312,11 +342,52 @@ func IsLeitwegID(s string) bool {
 	return leitweg3PartRe.MatchString(s) || leitweg2PartRe.MatchString(s)
 }
 
-// ValidateVATID validates EU/ISO VAT ID format.
+// IsValidISO3166 reports whether code is an ISO 3166-1 alpha-2 country code.
+func IsValidISO3166(code string) bool {
+	return iso3166Alpha2[strings.ToUpper(strings.TrimSpace(code))]
+}
+
+// IsValidVATPrefix reports whether a 2-letter VAT ID prefix is an ISO 3166-1 country code or EL/XI.
+func IsValidVATPrefix(prefix string) bool {
+	p := strings.ToUpper(strings.TrimSpace(prefix))
+	return iso3166Alpha2[p] || p == "EL" || p == "XI"
+}
+
+func isValidContactPhone(s string) bool {
+	digits := 0
+	for i := 0; i < len(s); i++ {
+		if s[i] >= '0' && s[i] <= '9' {
+			digits++
+			if digits >= 3 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isValidEmail(s string) bool {
+	trimmed := strings.TrimSpace(s)
+	return len(trimmed) <= 254 && emailRe.MatchString(trimmed)
+}
+
+func validateIBAN(raw string) error {
+	clean := strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(raw), " ", ""))
+	if !ibanShapeRe.MatchString(clean) {
+		return fmt.Errorf("invalid IBAN format %q", raw)
+	}
+	rearranged := clean[4:] + clean[:4]
+	if mod97Alnum(rearranged) != 1 {
+		return fmt.Errorf("invalid IBAN Mod 97 check digit in %q", raw)
+	}
+	return nil
+}
+
+// ValidateVATID validates EU/ISO VAT ID format and ISO-3166-1 (+EL/XI) prefix.
 func ValidateVATID(raw string) error {
 	clean := strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(raw), " ", ""))
-	if !vatIDRe.MatchString(clean) {
-		return fmt.Errorf("VAT ID %q does not match EU/ISO VAT format (e.g. DE123456789)", raw)
+	if !vatIDRe.MatchString(clean) || !IsValidVATPrefix(clean[:2]) {
+		return fmt.Errorf("invalid VAT ID format or ISO-3166 prefix %q (e.g. DE123456789)", raw)
 	}
 	return nil
 }
@@ -559,7 +630,7 @@ func CheckInvoice(inv *StripeInvoice) *Report {
 		}
 	}
 
-	// 6. BR-DE-2 / BG-6: Seller Contact (Name, Phone, Email)
+	// 6. BR-DE-2 / BG-6 & BR-DE-27 / BR-DE-28 / BR-DE-19 / BT-31 / BR-09: Seller Profile
 	if inv.SellerProfile != nil {
 		var missing []string
 		if strings.TrimSpace(inv.SellerProfile.ContactName) == "" {
@@ -580,6 +651,55 @@ func CheckInvoice(inv *StripeInvoice) *Report {
 				Message:  fmt.Sprintf("Missing mandatory XRechnung Seller Contact fields (BG-6 / BR-DE-2): %s.", strings.Join(missing, ", ")),
 			})
 		}
+		if p := strings.TrimSpace(inv.SellerProfile.Phone); p != "" && !isValidContactPhone(p) {
+			rep.Findings = append(rep.Findings, Finding{
+				RuleID:   "BR-DE-27",
+				Term:     "BT-42",
+				Severity: SeverityError,
+				Field:    "seller_profile.seller_phone",
+				Message:  "Seller contact phone must contain at least 3 digits (BR-DE-27).",
+			})
+		}
+		if em := strings.TrimSpace(inv.SellerProfile.Email); em != "" && !isValidEmail(em) {
+			rep.Findings = append(rep.Findings, Finding{
+				RuleID:   "BR-DE-28",
+				Term:     "BT-43",
+				Severity: SeverityError,
+				Field:    "seller_profile.seller_email",
+				Message:  "Seller contact email must be a single valid email address (BR-DE-28).",
+			})
+		}
+		if ib := strings.TrimSpace(inv.SellerProfile.IBAN); ib != "" {
+			if err := validateIBAN(ib); err != nil {
+				rep.Findings = append(rep.Findings, Finding{
+					RuleID:   "BR-DE-19",
+					Term:     "BT-84",
+					Severity: SeverityError,
+					Field:    "seller_profile.seller_iban",
+					Message:  err.Error(),
+				})
+			}
+		}
+		if v := strings.TrimSpace(inv.SellerProfile.VATID); v != "" {
+			if err := ValidateVATID(v); err != nil {
+				rep.Findings = append(rep.Findings, Finding{
+					RuleID:   "BT-31",
+					Term:     "BT-31",
+					Severity: SeverityError,
+					Field:    "seller_profile.seller_vat_id",
+					Message:  err.Error(),
+				})
+			}
+		}
+		if c := strings.TrimSpace(inv.SellerProfile.Country); c != "" && !IsValidISO3166(c) {
+			rep.Findings = append(rep.Findings, Finding{
+				RuleID:   "BR-09",
+				Term:     "BT-40",
+				Severity: SeverityError,
+				Field:    "seller_profile.country",
+				Message:  "Seller country must be a valid 2-letter ISO-3166-1 alpha-2 code (BT-40).",
+			})
+		}
 	} else {
 		rep.Findings = append(rep.Findings, Finding{
 			RuleID:   "BR-DE-2",
@@ -590,7 +710,7 @@ func CheckInvoice(inv *StripeInvoice) *Report {
 		})
 	}
 
-	// 7. BR-DE-21 / BT-49: Buyer Electronic Address
+	// 7. BR-DE-21 / BR-DE-28 / BT-49: Buyer Electronic Address
 	if strings.TrimSpace(inv.CustomerEmail) == "" {
 		rep.Findings = append(rep.Findings, Finding{
 			RuleID:     "BR-DE-21",
@@ -598,6 +718,15 @@ func CheckInvoice(inv *StripeInvoice) *Report {
 			Severity:   SeverityError,
 			Field:      "customer_email",
 			Message:    "Missing buyer electronic address (customer_email / BT-49) required by XRechnung 3.0.2.",
+			FixCommand: fmt.Sprintf(`stripe customers update %s -d "email=ap@example.de"`, cusArg),
+		})
+	} else if !isValidEmail(inv.CustomerEmail) {
+		rep.Findings = append(rep.Findings, Finding{
+			RuleID:     "BR-DE-28",
+			Term:       "BT-49",
+			Severity:   SeverityError,
+			Field:      "customer_email",
+			Message:    "Buyer email must be a single valid email address (BR-DE-28).",
 			FixCommand: fmt.Sprintf(`stripe customers update %s -d "email=ap@example.de"`, cusArg),
 		})
 	}
@@ -619,7 +748,7 @@ func CheckInvoice(inv *StripeInvoice) *Report {
 	if inv.CustomerAddress != nil {
 		buyerCountry = strings.ToUpper(strings.TrimSpace(inv.CustomerAddress.Country))
 	}
-	if len(buyerCountry) != 2 {
+	if !IsValidISO3166(buyerCountry) {
 		rep.Findings = append(rep.Findings, Finding{
 			RuleID:     "BR-10",
 			Term:       "BT-55",
@@ -714,8 +843,15 @@ func CheckInvoice(inv *StripeInvoice) *Report {
 		}
 	}
 
-	// 13. BT-72: Actual delivery / supply date (§14(4) UStG)
-	if inv.PeriodEnd <= 0 && (inv.StatusTransitions == nil || inv.StatusTransitions.FinalizedAt <= 0) {
+	// 13. BT-72: Actual delivery / supply date (§14(4) UStG; skipped when any line carries valid BG-14 period)
+	hasLinePeriod := false
+	for _, l := range inv.Lines.Data {
+		if l.Period != nil && l.Period.Start > 0 && l.Period.End > 0 && l.Period.Start <= l.Period.End {
+			hasLinePeriod = true
+			break
+		}
+	}
+	if !hasLinePeriod && inv.PeriodEnd <= 0 && (inv.StatusTransitions == nil || inv.StatusTransitions.FinalizedAt <= 0) {
 		rep.Findings = append(rep.Findings, Finding{
 			RuleID:   "BT-72",
 			Term:     "BT-72",
@@ -725,7 +861,7 @@ func CheckInvoice(inv *StripeInvoice) *Report {
 		})
 	}
 
-	// 14. BT-48 / BR-AE-02: Buyer EU VAT ID & Reverse Charge consistency (EU VAT only!)
+	// 14. BT-48 / BR-AE-02 / BR-VAT-ZERO / BR-O-MIX
 	buyerVAT, custMetaOnlyVAT := resolveBuyerVAT(inv, cust)
 	if buyerVAT != "" {
 		cleanVAT := strings.ToUpper(strings.ReplaceAll(buyerVAT, " ", ""))
@@ -739,11 +875,15 @@ func CheckInvoice(inv *StripeInvoice) *Report {
 				FixCommand: fmt.Sprintf(`zughook-link tag --customer %s --vat-id DE123456789`, cusArg),
 			})
 		}
-	} else {
-		sellerCountry := "DE"
-		if inv.SellerProfile != nil && inv.SellerProfile.Country != "" {
-			sellerCountry = strings.ToUpper(inv.SellerProfile.Country)
-		}
+	}
+
+	sellerCountry := "DE"
+	if inv.SellerProfile != nil && strings.TrimSpace(inv.SellerProfile.Country) != "" {
+		sellerCountry = strings.ToUpper(strings.TrimSpace(inv.SellerProfile.Country))
+	}
+	emittedBRAE02 := false
+	emittedBRVATZero := false
+	if buyerVAT == "" {
 		taxVal := int64(0)
 		if inv.Tax != nil {
 			taxVal = *inv.Tax
@@ -768,6 +908,57 @@ func CheckInvoice(inv *StripeInvoice) *Report {
 				Field:      "customer_tax_ids",
 				Message:    msg,
 				FixCommand: fmt.Sprintf(`zughook-link tag --customer %s --vat-id %s`, cusArg, shellQuotePOSIX(suggested)),
+			})
+			emittedBRAE02 = true
+		}
+	}
+
+	if len(inv.Lines.Data) > 0 {
+		defaultBps := resolveInvoiceDefaultRateBps(inv)
+		seenCats := map[string]bool{}
+		for _, line := range inv.Lines.Data {
+			rateBps := resolveInvoiceLineRateBps(&line, defaultBps)
+			if rateBps > 0 {
+				seenCats["S"] = true
+				continue
+			}
+			cat, zeroRule := classifyZeroLine(inv, &line, sellerCountry, buyerCountry, buyerVAT, custMetaOnlyVAT)
+			if cat != "" {
+				seenCats[cat] = true
+			}
+			if zeroRule != nil {
+				switch zeroRule.RuleID {
+				case "BR-AE-02":
+					if !emittedBRAE02 {
+						if zeroRule.FixCommand == "" {
+							suggested := "FR123456789"
+							if len(buyerCountry) == 2 {
+								suggested = buyerCountry + "123456789"
+							}
+							if custMetaOnlyVAT != "" {
+								suggested = custMetaOnlyVAT
+							}
+							zeroRule.FixCommand = fmt.Sprintf(`zughook-link tag --customer %s --vat-id %s`, cusArg, shellQuotePOSIX(suggested))
+						}
+						rep.Findings = append(rep.Findings, *zeroRule)
+						emittedBRAE02 = true
+					}
+				case "BR-VAT-ZERO":
+					if !emittedBRVATZero {
+						rep.Findings = append(rep.Findings, *zeroRule)
+						emittedBRVATZero = true
+					}
+				default:
+					rep.Findings = append(rep.Findings, *zeroRule)
+				}
+			}
+		}
+		if seenCats["O"] && len(seenCats) > 1 {
+			rep.Findings = append(rep.Findings, Finding{
+				RuleID:   "BR-O-MIX",
+				Severity: SeverityError,
+				Field:    "lines.data",
+				Message:  "VAT category O (Not subject to VAT) cannot be mixed with other VAT categories (S/AE/E/G/Z) on the same invoice (BR-O-11..14).",
 			})
 		}
 	}
@@ -888,6 +1079,141 @@ func deriveRateBps(amount int64, taxableAmount *int64, inclusive bool) (int64, b
 	return cand, true
 }
 
+func resolveInvoiceDefaultRateBps(inv *StripeInvoice) int64 {
+	for _, ta := range inv.TotalTaxAmounts {
+		if ta.TaxRate.Expanded != nil && ta.TaxRate.Expanded.Percentage > 0 {
+			return int64(math.Round(ta.TaxRate.Expanded.Percentage * 100))
+		}
+		if d, ok := deriveRateBps(ta.Amount, ta.TaxableAmount, ta.Inclusive); ok && d > 0 {
+			return d
+		}
+	}
+	for _, l := range inv.Lines.Data {
+		for _, tr := range l.TaxRates {
+			if tr.Percentage > 0 {
+				return int64(math.Round(tr.Percentage * 100))
+			}
+		}
+		for _, ta := range l.TaxAmounts {
+			if ta.TaxRate.Expanded != nil && ta.TaxRate.Expanded.Percentage > 0 {
+				return int64(math.Round(ta.TaxRate.Expanded.Percentage * 100))
+			}
+			if d, ok := deriveRateBps(ta.Amount, ta.TaxableAmount, ta.Inclusive); ok && d > 0 {
+				return d
+			}
+		}
+	}
+	if inv.Tax != nil && *inv.Tax != 0 {
+		netBase := inv.Subtotal
+		if netBase == 0 {
+			for _, l := range inv.Lines.Data {
+				netBase += l.Amount
+			}
+		}
+		if netBase != 0 {
+			if d, ok := deriveRateBps(*inv.Tax, &netBase, false); ok && d > 0 {
+				return d
+			}
+		}
+		return 1900
+	}
+	return 0
+}
+
+func resolveInvoiceLineRateBps(l *InvoiceLine, defaultBps int64) int64 {
+	for _, tr := range l.TaxRates {
+		return int64(math.Round(tr.Percentage * 100))
+	}
+	for _, ta := range l.TaxAmounts {
+		if ta.TaxRate.Expanded != nil {
+			return int64(math.Round(ta.TaxRate.Expanded.Percentage * 100))
+		}
+		if d, ok := deriveRateBps(ta.Amount, ta.TaxableAmount, ta.Inclusive); ok {
+			return d
+		}
+	}
+	return defaultBps
+}
+
+func classifyZeroLine(inv *StripeInvoice, line *InvoiceLine, sellerCountry, buyerCountry, buyerVAT, custMetaOnlyVAT string) (string, *Finding) {
+	if inv.Metadata != nil {
+		switch strings.ToUpper(strings.TrimSpace(inv.Metadata["zh_tax_category"])) {
+		case "O", "AE", "E", "G", "Z":
+			return strings.ToUpper(strings.TrimSpace(inv.Metadata["zh_tax_category"])), nil
+		}
+	}
+	taxReason := ""
+	for _, ta := range line.TaxAmounts {
+		if strings.TrimSpace(ta.TaxabilityReason) != "" {
+			taxReason = strings.ToLower(strings.TrimSpace(ta.TaxabilityReason))
+			break
+		}
+	}
+	if taxReason == "" {
+		for _, ta := range inv.TotalTaxAmounts {
+			if strings.TrimSpace(ta.TaxabilityReason) != "" {
+				taxReason = strings.ToLower(strings.TrimSpace(ta.TaxabilityReason))
+				break
+			}
+		}
+	}
+	switch taxReason {
+	case "reverse_charge":
+		return "AE", nil
+	case "not_subject_to_tax", "excluded_territory", "not_collecting", "portion_not_subject_to_tax":
+		return "O", nil
+	case "zero_rated":
+		return "Z", nil
+	case "customer_exempt", "product_exempt":
+		exText := ""
+		if inv.Metadata != nil {
+			exText = strings.TrimSpace(inv.Metadata["zh_exemption_reason"])
+		}
+		if exText == "" && inv.SellerProfile != nil {
+			exText = strings.TrimSpace(inv.SellerProfile.ExemptionText)
+		}
+		if exText == "" {
+			return "E", &Finding{
+				RuleID:   "BR-VAT-ZERO",
+				Term:     "BT-120",
+				Severity: SeverityError,
+				Field:    "seller_profile.exemption_text",
+				Message:  fmt.Sprintf("Stripe taxability_reason=%q requires exemption reason text in seller_profile.exemption_text or metadata[zh_exemption_reason].", taxReason),
+			}
+		}
+		return "E", nil
+	}
+	if inv.SellerProfile != nil && inv.SellerProfile.Kleinunternehmer {
+		return "E", nil
+	}
+	if buyerCountry != "" && !euCountries[buyerCountry] {
+		return "O", nil
+	}
+	if buyerCountry != "" && buyerCountry != sellerCountry && euCountries[buyerCountry] {
+		if buyerVAT != "" {
+			return "AE", nil
+		}
+		msg := fmt.Sprintf("Zero-VAT cross-border EU B2B invoice (%s -> %s) requires Buyer EU VAT ID (BT-48) for Reverse Charge.", sellerCountry, buyerCountry)
+		if custMetaOnlyVAT != "" {
+			msg = fmt.Sprintf("Buyer VAT ID %q found in customer.metadata, which Stripe does not copy onto webhook payloads — run `zughook-link tag --vat-id`.", custMetaOnlyVAT)
+		}
+		return "", &Finding{
+			RuleID:   "BR-AE-02",
+			Term:     "BT-48",
+			Severity: SeverityError,
+			Field:    "customer_tax_ids",
+			Message:  msg,
+		}
+	}
+	return "", &Finding{
+		RuleID:   "BR-VAT-ZERO",
+		Term:     "BT-118",
+		Severity: SeverityError,
+		Field:    "metadata.zh_tax_category",
+		Message:  "Cannot determine zero-rate VAT legal basis; enable seller Kleinunternehmer or set metadata[zh_tax_category] (O, AE, E, G, or Z).",
+	}
+}
+
 // detectRoundingDrift checks whether Stripe's invoice.tax differs from category-level round(taxableBasis * rate).
 func detectRoundingDrift(inv *StripeInvoice) int64 {
 	if len(inv.TotalTaxAmounts) == 0 {
@@ -903,26 +1229,30 @@ func detectRoundingDrift(inv *StripeInvoice) int64 {
 	}
 
 	var totalInclusive bool
-	var rateBps int64
+	var defaultRateBps int64
 	for _, ta := range inv.TotalTaxAmounts {
 		if ta.Inclusive {
 			totalInclusive = true
 		}
+		r := int64(0)
 		if ta.TaxRate.Expanded != nil && ta.TaxRate.Expanded.Percentage > 0 {
-			rateBps = int64(math.Round(ta.TaxRate.Expanded.Percentage * 100))
-		} else if rateBps == 0 {
-			if d, ok := deriveRateBps(ta.Amount, ta.TaxableAmount, ta.Inclusive); ok && d > 0 {
-				rateBps = d
-			}
+			r = int64(math.Round(ta.TaxRate.Expanded.Percentage * 100))
+		} else if d, ok := deriveRateBps(ta.Amount, ta.TaxableAmount, ta.Inclusive); ok && d > 0 {
+			r = d
+		}
+		if r > 0 && defaultRateBps == 0 {
+			defaultRateBps = r
 		}
 	}
-	if !totalInclusive || rateBps == 0 {
+	if !totalInclusive || defaultRateBps == 0 {
 		return 0
 	}
 
-	var netSum int64
+	netByRate := map[int64]int64{}
+	grossByRate := map[int64]int64{}
+	var totalGross int64
 	for _, l := range inv.Lines.Data {
-		lineRate := rateBps
+		lineRate := defaultRateBps
 		if len(l.TaxRates) > 0 && l.TaxRates[0].Percentage > 0 {
 			lineRate = int64(math.Round(l.TaxRates[0].Percentage * 100))
 		} else if len(l.TaxAmounts) > 0 {
@@ -934,17 +1264,54 @@ func detectRoundingDrift(inv *StripeInvoice) int64 {
 			}
 		}
 		if l.Price != nil && l.Price.TaxBehavior == "exclusive" {
-			netSum += l.Amount
+			netByRate[lineRate] += l.Amount
 		} else if l.AmountExTax != nil {
-			netSum += *l.AmountExTax
+			netByRate[lineRate] += *l.AmountExTax
 		} else {
-			netSum += roundDivHalfUp(l.Amount*10000, 10000+lineRate)
+			netByRate[lineRate] += roundDivHalfUp(l.Amount*10000, 10000+lineRate)
+		}
+		grossByRate[lineRate] += l.Amount
+		totalGross += l.Amount
+	}
+	if len(inv.TotalDiscountAmounts) > 0 {
+		var discGross int64
+		for _, d := range inv.TotalDiscountAmounts {
+			discGross += d.Amount
+		}
+		if len(netByRate) <= 1 {
+			r := defaultRateBps
+			for k := range netByRate {
+				r = k
+			}
+			for _, d := range inv.TotalDiscountAmounts {
+				netByRate[r] -= roundDivHalfUp(d.Amount*10000, 10000+r)
+			}
+		} else if totalGross > 0 && discGross > 0 {
+			rem := discGross
+			var maxRate int64
+			var maxGross int64 = -1
+			for r, g := range grossByRate {
+				if g > maxGross {
+					maxGross = g
+					maxRate = r
+				}
+			}
+			for r, g := range grossByRate {
+				if r == maxRate {
+					continue
+				}
+				share := roundDivHalfUp(discGross*g, totalGross)
+				rem -= share
+				netByRate[r] -= roundDivHalfUp(share*10000, 10000+r)
+			}
+			netByRate[maxRate] -= roundDivHalfUp(rem*10000, 10000+maxRate)
 		}
 	}
-	for _, d := range inv.TotalDiscountAmounts {
-		netSum -= roundDivHalfUp(d.Amount*10000, 10000+rateBps)
+	var netSum, expectedTax int64
+	for r, n := range netByRate {
+		netSum += n
+		expectedTax += roundDivHalfUp(n*r, 10000)
 	}
-	expectedTax := roundDivHalfUp(netSum*rateBps, 10000)
 	if expectedTax == stripeTax && netSum+expectedTax == inv.Total {
 		return 0
 	}

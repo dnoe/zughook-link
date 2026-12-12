@@ -157,8 +157,8 @@ func TestScrubAllFieldTypesAndHelpers(t *testing.T) {
 		t.Errorf("unexpected plain_label: %v", doc["plain_label"])
 	}
 	cf := doc["custom_fields"].([]any)
-	if cf[2].(map[string]any)["value"] != "ORDER-42" {
-		t.Errorf("expected ORDER-42 preserved, got %v", cf[2])
+	if cf[2].(map[string]any)["value"] != "PO-SCRUBBED-01" {
+		t.Errorf("expected PO-SCRUBBED-01, got %v", cf[2])
 	}
 	meta := doc["metadata"].(map[string]any)
 	if meta["zh_vat_id"] != "FR123456789" {
@@ -178,7 +178,68 @@ func TestScrubAllFieldTypesAndHelpers(t *testing.T) {
 	if tids[0].(map[string]any)["value"] != "AT123456789" {
 		t.Errorf("expected AT123456789 masked VAT, got %v", tids[0])
 	}
-	if tids[1].(map[string]any)["value"] != "DE123456789" {
-		t.Errorf("expected DE123456789 fallback for non-letter VAT, got %v", tids[1])
+	if tids[1].(map[string]any)["value"] != "REG-SCRUBBED-01" {
+		t.Errorf("expected REG-SCRUBBED-01 for non-EU tax_id, got %v", tids[1])
+	}
+}
+
+func TestScrubExpandedTaxIDsMetadataAndTwoPartLeitweg(t *testing.T) {
+	input := `{
+		"id": "in_real_meta",
+		"metadata": {
+			"zh_buyer_ref": "PO-SECRET-2026",
+			"zh_fx_rate": "1.0850",
+			"zh_fx_source": "ECB eurofxref",
+			"zh_tax_category": "AE",
+			"zh_exemption_reason": "Reverse charge",
+			"zh_debited_iban": "DE44500105175407324931",
+			"secret_note": "private-deal-99"
+		},
+		"custom_fields": [
+			{"name": "Leitweg-ID", "value": "04011000-45"},
+			{"name": "PO", "value": "INTERNAL-PO-77"}
+		],
+		"customer": {
+			"id": "cus_exp_1",
+			"name": "Wien GmbH",
+			"tax_ids": {
+				"object": "list",
+				"data": [
+					{"type": "eu_vat", "value": "ATU12345675"},
+					{"type": "eu_vat", "value": "ESB12345674"},
+					{"type": "ch_vat", "value": "CHE123456789MWST"},
+					{"type": "eu_vat", "value": "FRK7123456789"},
+					{"type": "us_ein", "value": "94-3321980"}
+				]
+			}
+		}
+	}`
+	out, err := ScrubJSON([]byte(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(out)
+	for _, leak := range []string{"PO-SECRET-2026", "DE44500105175407324931", "private-deal-99", "04011000-45", "INTERNAL-PO-77", "ATU12345675", "ESB12345674", "CHE123456789MWST", "FRK7123456789", "94-3321980"} {
+		if strings.Contains(s, leak) {
+			t.Fatalf("leaked %q in scrubbed JSON:\n%s", leak, s)
+		}
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(out, &doc); err != nil {
+		t.Fatal(err)
+	}
+	meta := doc["metadata"].(map[string]any)
+	if meta["zh_fx_rate"] != "1.0850" || meta["zh_fx_source"] != "ECB eurofxref" || meta["zh_tax_category"] != "AE" || meta["zh_exemption_reason"] != "Reverse charge" {
+		t.Fatalf("protocol metadata corrupted: %+v", meta)
+	}
+	if meta["zh_buyer_ref"] != "PO-SCRUBBED-01" {
+		t.Fatalf("expected PO-SCRUBBED-01 for non-Leitweg zh_buyer_ref, got %v", meta["zh_buyer_ref"])
+	}
+	tids := doc["customer"].(map[string]any)["tax_ids"].(map[string]any)["data"].([]any)
+	want := []string{"AT123456789", "ES123456789", "CH123456789", "FR123456789", "REG-SCRUBBED-01"}
+	for i, w := range want {
+		if got := tids[i].(map[string]any)["value"]; got != w {
+			t.Fatalf("tax_id[%d] = %v, want %q", i, got, w)
+		}
 	}
 }

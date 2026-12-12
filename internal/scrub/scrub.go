@@ -6,10 +6,18 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 )
 
-var idPrefixes = []string{"cus_", "in_", "sub_", "pi_", "ch_", "il_", "si_", "di_", "txr_", "price_", "prod_"}
+var (
+	idPrefixes     = []string{"cus_", "in_", "sub_", "pi_", "ch_", "il_", "si_", "di_", "txr_", "price_", "prod_"}
+	leitweg3PartRe = regexp.MustCompile(`^\d{2,12}-[0-9A-Za-z]{1,30}-\d{2}$`)
+	leitweg2PartRe = regexp.MustCompile(`^\d{2,12}-\d{2}$`)
+	isoDateRe      = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
+	vatShapeRe     = regexp.MustCompile(`^[A-Z]{2}[0-9A-Z+*]{2,14}$`)
+	einShapeRe     = regexp.MustCompile(`^\d{2}-\d{7}$`)
+)
 
 // ScrubJSON deterministically replaces customer PII and Stripe object IDs in Stripe Invoice JSON
 // while preserving every monetary integer cent value, tax rate, quantity, currency, and Unix timestamp.
@@ -78,10 +86,10 @@ func scrubField(key string, v any) any {
 		case "state":
 			return "BE"
 		case "zh_buyer_ref":
-			return "04011000-1234512345-06"
+			return scrubBuyerRef(typed)
 		case "zh_vat_id", "seller_vat_id":
 			return maskVATID(typed)
-		case "seller_iban", "iban":
+		case "zh_debited_iban", "seller_iban", "iban":
 			return "DE89370400440532013000"
 		case "seller_tax_number":
 			return "12/345/67890"
@@ -92,6 +100,9 @@ func scrubField(key string, v any) any {
 			}
 			if looksLikeLeitweg(typed) {
 				return "04011000-1234512345-06"
+			}
+			if looksLikeEIN(typed) {
+				return "REG-SCRUBBED-01"
 			}
 			return typed
 		case "invoice_pdf", "hosted_invoice_url":
@@ -113,12 +124,27 @@ func scrubField(key string, v any) any {
 				if s, ok := mv.(string); ok && s != "" {
 					switch strings.ToLower(mk) {
 					case "zh_buyer_ref":
-						typed[mk] = "04011000-1234512345-06"
+						typed[mk] = scrubBuyerRef(s)
 					case "zh_vat_id":
 						typed[mk] = maskVATID(s)
+					case "zh_debited_iban":
+						typed[mk] = "DE89370400440532013000"
+					case "zh_fx_rate", "zh_fx_source", "zh_tax_category", "zh_exemption_reason":
+						typed[mk] = s
 					default:
 						typed[mk] = "redacted_" + shortHash(s)
 					}
+				}
+			}
+			return typed
+		}
+		if lower == "customer_tax_ids" || lower == "tax_ids" {
+			if rawData, hasData := typed["data"].([]any); hasData {
+				scrubTaxIDItems(rawData)
+			}
+			for tk, tv := range typed {
+				if strings.ToLower(tk) != "data" {
+					typed[tk] = scrubField(tk, tv)
 				}
 			}
 			return typed
@@ -138,8 +164,23 @@ func scrubField(key string, v any) any {
 			for _, item := range typed {
 				if m, ok := item.(map[string]any); ok {
 					for ck, cv := range m {
-						if strings.ToLower(ck) == "name" {
+						lck := strings.ToLower(ck)
+						if lck == "name" {
 							continue // preserve field label ("Leitweg-ID", "PO", "Bestellnummer") for EN 16931 linting
+						}
+						if lck == "value" {
+							if vs, ok := cv.(string); ok && vs != "" {
+								if looksLikeVAT(vs) {
+									m[ck] = maskVATID(vs)
+								} else if looksLikeLeitweg(vs) {
+									m[ck] = "04011000-1234512345-06"
+								} else if looksLikeEIN(vs) {
+									m[ck] = "REG-SCRUBBED-01"
+								} else {
+									m[ck] = "PO-SCRUBBED-01"
+								}
+								continue
+							}
 						}
 						m[ck] = scrubField(ck, cv)
 					}
@@ -148,19 +189,42 @@ func scrubField(key string, v any) any {
 			return typed
 		}
 		if lower == "customer_tax_ids" || lower == "tax_ids" {
-			for _, item := range typed {
-				if m, ok := item.(map[string]any); ok {
-					if valStr, ok := m["value"].(string); ok && valStr != "" {
-						m["value"] = maskVATID(valStr)
-					}
-				}
-			}
+			scrubTaxIDItems(typed)
 			return typed
 		}
 		return scrubValue(key, typed)
 	default:
 		return v
 	}
+}
+
+func scrubTaxIDItems(items []any) {
+	for _, item := range items {
+		m, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		valStr, ok := m["value"].(string)
+		if !ok || valStr == "" {
+			continue
+		}
+		typStr, _ := m["type"].(string)
+		m["value"] = maskTaxIDEntry(typStr, valStr)
+	}
+}
+
+func maskTaxIDEntry(typ, val string) string {
+	if strings.EqualFold(strings.TrimSpace(typ), "eu_vat") || looksLikeVAT(val) {
+		return maskVATID(val)
+	}
+	return "REG-SCRUBBED-01"
+}
+
+func scrubBuyerRef(orig string) string {
+	if looksLikeLeitweg(orig) {
+		return "04011000-1234512345-06"
+	}
+	return "PO-SCRUBBED-01"
 }
 
 func shortHash(s string) string {
@@ -186,9 +250,26 @@ func maskVATID(orig string) string {
 
 func looksLikeVAT(s string) bool {
 	clean := strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(s), " ", ""))
-	return len(clean) >= 4 && len(clean) <= 16 && clean[0] >= 'A' && clean[0] <= 'Z' && clean[1] >= 'A' && clean[1] <= 'Z' && clean[2] >= '0' && clean[2] <= '9'
+	if !vatShapeRe.MatchString(clean) {
+		return false
+	}
+	digits := 0
+	for i := 0; i < len(clean); i++ {
+		if clean[i] >= '0' && clean[i] <= '9' {
+			digits++
+		}
+	}
+	return digits >= 4
+}
+
+func looksLikeEIN(s string) bool {
+	return einShapeRe.MatchString(strings.TrimSpace(s))
 }
 
 func looksLikeLeitweg(s string) bool {
-	return strings.Count(s, "-") == 2 && len(s) >= 7
+	trimmed := strings.TrimSpace(s)
+	if trimmed == "" || isoDateRe.MatchString(trimmed) {
+		return false
+	}
+	return leitweg3PartRe.MatchString(trimmed) || leitweg2PartRe.MatchString(trimmed)
 }

@@ -189,6 +189,7 @@ func TestCheckInvoiceReadyAndAllRules(t *testing.T) {
 		inv.Number = ""
 		inv.Created = 0
 		inv.PeriodEnd = 0
+		inv.Lines.Data[0].Period = nil
 		inv.Currency = "eu"
 		inv.StatusTransitions = nil
 		rep := CheckInvoice(inv)

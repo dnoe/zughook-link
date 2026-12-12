@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-const expectedConformanceSHA256 = "fa02bf4870aaf9c235f8c630146c568135342d450f10b432d2ea83c366aa6923"
+const expectedConformanceSHA256 = "7c597af4e4f3fce1fbc8cdd059b9380799644e387b354fbf58b2112454e315b2"
 
 type conformanceCase struct {
 	Name               string          `json:"name"`

@@ -29,6 +29,9 @@ func TestFetchAndTagCustomer(t *testing.T) {
 			gotCustPostBody = string(raw)
 			_, _ = w.Write([]byte(`{"id":"cus_123"}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/customers/cus_123/tax_ids":
+			if !strings.Contains(r.URL.RawQuery, "limit=100") {
+				t.Errorf("expected limit=100 on tax_ids list query, got %q", r.URL.RawQuery)
+			}
 			_, _ = w.Write([]byte(`{"data":[{"type":"us_ein","value":"94-1234567"}]}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/customers/cus_123/tax_ids":
 			raw, _ := io.ReadAll(r.Body)

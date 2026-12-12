@@ -62,8 +62,42 @@ Usage:
   zughook-link check <invoice.json | in_xxx | -> [--json]
   zughook-link scrub <invoice.json | -> [-o <scrubbed.json>]
   zughook-link tag --customer <cus_xxx> --buyer-ref <leitweg_or_po> [--vat-id <DE...>]
-  zughook-link preview <invoice.json | -> [--profile zugferd-2.5|xrechnung-3.0|factur-x-1.09] [--scrub] [--api-key <zh_live_...>] [--api-url <url>] [-o <dir>]
+  zughook-link preview <invoice.json | in_xxx | -> [--profile zugferd-2.5|xrechnung-3.0|factur-x-1.09] [--scrub] [--api-key <zh_live_...>] [--api-url <url>] [-o <dir>]
   zughook-link version`)
+}
+
+func readInvoiceInput(target, stripeAPIURL, stripeVersion string, stdin io.Reader) ([]byte, error) {
+	if strings.HasPrefix(target, "in_") {
+		apiKey := strings.TrimSpace(os.Getenv("STRIPE_API_KEY"))
+		if apiKey == "" {
+			return nil, fmt.Errorf("STRIPE_API_KEY must be set in env when using a live Stripe invoice ID (in_...)")
+		}
+		sc := stripeapi.NewClient(apiKey)
+		if stripeAPIURL != "" {
+			sc.BaseURL = stripeAPIURL
+		}
+		if stripeVersion != "" {
+			sc.APIVersion = stripeVersion
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		return sc.FetchInvoice(ctx, target)
+	}
+	return readInput(target, stdin)
+}
+
+func sanitizeOutputFilename(rawName, contentType string) string {
+	cleaned := strings.TrimSpace(strings.ReplaceAll(rawName, "\\", "/"))
+	if cleaned != "" {
+		base := filepath.Base(cleaned)
+		if base != "" && base != "." && base != ".." && base != "/" {
+			return base
+		}
+	}
+	if strings.HasSuffix(strings.ToLower(cleaned), ".xml") || strings.Contains(strings.ToLower(contentType), "xml") {
+		return "out.xml"
+	}
+	return "out.pdf"
 }
 
 func readInput(target string, stdin io.Reader) ([]byte, error) {
@@ -88,27 +122,7 @@ func cmdCheck(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	target := fs.Arg(0)
 
-	var raw []byte
-	var err error
-	if strings.HasPrefix(target, "in_") {
-		apiKey := strings.TrimSpace(os.Getenv("STRIPE_API_KEY"))
-		if apiKey == "" {
-			fmt.Fprintln(stderr, "error: STRIPE_API_KEY must be set in env when checking a live Stripe invoice ID (in_...)")
-			return 1
-		}
-		sc := stripeapi.NewClient(apiKey)
-		if *stripeAPIURL != "" {
-			sc.BaseURL = *stripeAPIURL
-		}
-		if *stripeVersion != "" {
-			sc.APIVersion = *stripeVersion
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		raw, err = sc.FetchInvoice(ctx, target)
-	} else {
-		raw, err = readInput(target, stdin)
-	}
+	raw, err := readInvoiceInput(target, *stripeAPIURL, *stripeVersion, stdin)
 	if err != nil {
 		fmt.Fprintf(stderr, "error reading invoice: %v\n", err)
 		return 1
@@ -199,7 +213,7 @@ func cmdTag(args []string, stdout, stderr io.Writer) int {
 	vatID := fs.String("vat-id", "", "Optional buyer VAT ID (BT-48)")
 	baseURL := fs.String("stripe-api-url", "", "Override Stripe API base URL")
 	stripeVersion := fs.String("stripe-version", stripeapi.DefaultStripeAPIVersion, "Stripe-Version API header")
-	if err := fs.Parse(args); err != nil {
+	if err := fs.Parse(reorderFlags(args)); err != nil {
 		return 1
 	}
 	if strings.TrimSpace(*customerID) == "" || (strings.TrimSpace(*buyerRef) == "" && strings.TrimSpace(*vatID) == "") {
@@ -238,15 +252,17 @@ func cmdPreview(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	apiKey := fs.String("api-key", strings.TrimSpace(os.Getenv("ZUGHOOK_API_KEY")), "zughook API key (zh_live_...)")
 	apiURL := fs.String("api-url", strings.TrimSpace(os.Getenv("ZUGHOOK_API_URL")), "zughook API base URL")
 	outDir := fs.String("o", ".", "output directory for rendered artifacts")
+	stripeAPIURL := fs.String("stripe-api-url", "", "Override Stripe API base URL")
+	stripeVersion := fs.String("stripe-version", stripeapi.DefaultStripeAPIVersion, "Stripe-Version API header for in_xxx lookups")
 	if err := fs.Parse(reorderFlags(args)); err != nil {
 		return 1
 	}
 	if fs.NArg() != 1 {
-		fmt.Fprintln(stderr, "usage: zughook-link preview <invoice.json | -> [--profile zugferd-2.5|xrechnung-3.0] [--scrub] [--api-key <zh_live_...>]")
+		fmt.Fprintln(stderr, "usage: zughook-link preview <invoice.json | in_xxx | -> [--profile zugferd-2.5|xrechnung-3.0] [--scrub] [--api-key <zh_live_...>]")
 		return 1
 	}
 
-	raw, err := readInput(fs.Arg(0), stdin)
+	raw, err := readInvoiceInput(fs.Arg(0), *stripeAPIURL, *stripeVersion, stdin)
 	if err != nil {
 		fmt.Fprintf(stderr, "error reading invoice: %v\n", err)
 		return 1
@@ -279,10 +295,7 @@ func cmdPreview(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	outName := "out.pdf"
-	if strings.HasSuffix(strings.ToLower(resp.Filename), ".xml") || strings.Contains(resp.ContentType, "xml") {
-		outName = "out.xml"
-	}
+	outName := sanitizeOutputFilename(resp.Filename, resp.ContentType)
 	docPath := filepath.Join(*outDir, outName)
 	if err := os.WriteFile(docPath, docBytes, 0600); err != nil {
 		fmt.Fprintf(stderr, "error writing %s: %v\n", docPath, err)
@@ -306,14 +319,19 @@ func cmdPreview(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// reorderFlags lets flags appear after positional args (e.g., "check file.json --json").
+// reorderFlags lets flags appear after positional args (e.g., "check file.json --json"), stopping at "--".
 func reorderFlags(args []string) []string {
 	var flags, pos []string
 	for i := 0; i < len(args); i++ {
 		a := args[i]
+		if a == "--" {
+			pos = append(pos, args[i:]...)
+			break
+		}
 		if strings.HasPrefix(a, "-") && a != "-" {
 			flags = append(flags, a)
-			if !strings.Contains(a, "=") && a != "--json" && a != "-json" && a != "--scrub" && a != "-scrub" && i+1 < len(args) {
+			isBool := strings.Contains(a, "=") || a == "--json" || a == "-json" || a == "--scrub" || a == "-scrub" || a == "-h" || a == "--help" || a == "-help"
+			if !isBool && i+1 < len(args) {
 				i++
 				flags = append(flags, args[i])
 			}

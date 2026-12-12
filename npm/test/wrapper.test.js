@@ -110,6 +110,18 @@ test("ensureBinary downloads, verifies SHA-256, caches, and forwards CLI exit co
     assert.equal(code0, 0);
     const code2 = await wrapper.runCLI(["fail2"], { baseUrl, cacheDir });
     assert.equal(code2, 2);
+
+    // 4. Parallel ensureBinary calls share cacheDir safely via atomic temp extraction + rename.
+    const parallelDir = path.join(cacheRoot, "parallel");
+    const bins = await Promise.all(
+      Array.from({ length: 6 }, () => wrapper.ensureBinary({ baseUrl, cacheDir: parallelDir, force: true }))
+    );
+    for (const b of bins) {
+      assert.equal(b, path.join(parallelDir, target.binName));
+      assert.equal(fs.existsSync(b), true);
+    }
+    const leftovers = fs.readdirSync(parallelDir).filter((name) => name.startsWith(".tmp-"));
+    assert.equal(leftovers.length, 0);
   } finally {
     srv.close();
     fs.rmSync(workDir, { recursive: true, force: true });

@@ -123,19 +123,21 @@ async function ensureBinary(opts = {}) {
     throw new Error(`SHA-256 verification failed for ${target.assetName}: got ${check.actual}, expected ${check.expected}`);
   }
 
-  const archivePath = path.join(cacheDir, target.assetName);
+  const tmpDir = fs.mkdtempSync(path.join(cacheDir, ".tmp-"));
+  const archivePath = path.join(tmpDir, target.assetName);
   fs.writeFileSync(archivePath, archiveBuf);
   try {
-    extractArchive(archivePath, cacheDir, target.ext);
+    extractArchive(archivePath, tmpDir, target.ext);
+    const extractedBin = path.join(tmpDir, target.binName);
+    if (!fs.existsSync(extractedBin)) {
+      throw new Error(`Expected binary ${target.binName} not found after extracting ${target.assetName}`);
+    }
+    if ((opts.platform || process.platform) !== "win32") {
+      fs.chmodSync(extractedBin, 0o755);
+    }
+    fs.renameSync(extractedBin, binPath);
   } finally {
-    fs.rmSync(archivePath, { force: true });
-  }
-
-  if (!fs.existsSync(binPath)) {
-    throw new Error(`Expected binary ${target.binName} not found after extracting ${target.assetName}`);
-  }
-  if ((opts.platform || process.platform) !== "win32") {
-    fs.chmodSync(binPath, 0o755);
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
   return binPath;
 }

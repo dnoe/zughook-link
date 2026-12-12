@@ -44,6 +44,21 @@ type Client struct {
 	HTTPClient *http.Client
 }
 
+// DefaultTransport and defaultHTTPClient reuse pooled keep-alive connections across CLI calls.
+var (
+	defaultTransport = func() *http.Transport {
+		t := http.DefaultTransport.(*http.Transport).Clone()
+		t.MaxIdleConns = 64
+		t.MaxIdleConnsPerHost = 16
+		t.IdleConnTimeout = 90 * time.Second
+		return t
+	}()
+	defaultHTTPClient = &http.Client{
+		Timeout:   30 * time.Second,
+		Transport: defaultTransport,
+	}
+)
+
 // New constructs a Zughook API client.
 func New(baseURL, apiKey string) *Client {
 	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
@@ -51,11 +66,9 @@ func New(baseURL, apiKey string) *Client {
 		base = DefaultAPIURL
 	}
 	return &Client{
-		BaseURL: base,
-		APIKey:  strings.TrimSpace(apiKey),
-		HTTPClient: &http.Client{
-			Timeout: 30 * time.Second,
-		},
+		BaseURL:    base,
+		APIKey:     strings.TrimSpace(apiKey),
+		HTTPClient: defaultHTTPClient,
 	}
 }
 
@@ -88,7 +101,7 @@ func (c *Client) Render(ctx context.Context, profile string, invoiceJSON []byte)
 
 	hc := c.HTTPClient
 	if hc == nil {
-		hc = &http.Client{Timeout: 30 * time.Second}
+		hc = defaultHTTPClient
 	}
 	resp, err := hc.Do(req)
 	if err != nil {

@@ -254,6 +254,9 @@ func TestCmdPreviewVariants(t *testing.T) {
 		case "reject":
 			b64 := base64.StdEncoding.EncodeToString([]byte("<Invoice/>"))
 			_, _ = w.Write([]byte(`{"profile":"xrechnung-3.0","filename":"xrechnung.xml","content_type":"application/xml","document_b64":"` + b64 + `","kosit_status":"REJECT","kosit_acceptable":false,"kosit_report_html":"<html>fail</html>","duration_ms":19}`))
+		case "traversal":
+			b64 := base64.StdEncoding.EncodeToString([]byte("%PDF-1.7 SAFE"))
+			_, _ = w.Write([]byte(`{"profile":"zugferd-2.5","filename":"../../etc/passwd.pdf","content_type":"application/pdf","document_b64":"` + b64 + `","kosit_status":"ACCEPT","kosit_acceptable":true,"kosit_report_html":"<html>ok</html>","duration_ms":10}`))
 		default:
 			b64 := base64.StdEncoding.EncodeToString([]byte("%PDF-1.7 SANDBOX"))
 			_, _ = w.Write([]byte(`{"profile":"zugferd-2.5","filename":"out.pdf","content_type":"application/pdf","document_b64":"` + b64 + `","watermarked":true,"kosit_status":"ACCEPT","kosit_acceptable":true,"kosit_report_html":"<html>ACCEPT</html>","duration_ms":38}`))
@@ -297,8 +300,20 @@ func TestCmdPreviewVariants(t *testing.T) {
 	if strings.Contains(out.String(), "https://zughook.dev/start") {
 		t.Fatalf("did not expect upsell hook when --api-key is set")
 	}
-	if _, err := os.Stat(filepath.Join(xmlDir, "out.xml")); err != nil {
-		t.Fatalf("expected out.xml: %v", err)
+	if _, err := os.Stat(filepath.Join(xmlDir, "xrechnung.xml")); err != nil {
+		t.Fatalf("expected xrechnung.xml: %v", err)
+	}
+
+	// Server filename traversal must be neutralized via filepath.Base.
+	mode = "traversal"
+	travDir := t.TempDir()
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"preview", "-", "--api-url", srv.URL, "-o", travDir}, strings.NewReader(validInvoiceJSON), &out, &errBuf); code != 0 {
+		t.Fatalf("preview traversal test failed (%d): %s", code, errBuf.String())
+	}
+	if _, err := os.Stat(filepath.Join(travDir, "passwd.pdf")); err != nil {
+		t.Fatalf("expected sanitized basename passwd.pdf inside travDir: %v", err)
 	}
 
 	// KoSIT REJECT exits 2.
@@ -315,5 +330,40 @@ func TestCmdPreviewVariants(t *testing.T) {
 	mode = "badb64"
 	if code := run([]string{"preview", "-", "--api-url", srv.URL}, strings.NewReader(validInvoiceJSON), &out, &errBuf); code != 1 {
 		t.Fatalf("expected exit 1 on bad base64, got %d", code)
+	}
+
+	// preview also supports live Stripe in_xxx lookup.
+	stripeSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/invoices/in_prev1" {
+			_, _ = w.Write([]byte(validInvoiceJSON))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer stripeSrv.Close()
+	t.Setenv("STRIPE_API_KEY", "sk_test_prev")
+	mode = "default"
+	liveDir := t.TempDir()
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"preview", "in_prev1", "--stripe-api-url", stripeSrv.URL, "--api-url", srv.URL, "-o", liveDir}, strings.NewReader(""), &out, &errBuf); code != 0 {
+		t.Fatalf("preview in_xxx failed (%d): %s", code, errBuf.String())
+	}
+	if _, err := os.Stat(filepath.Join(liveDir, "out.pdf")); err != nil {
+		t.Fatalf("expected out.pdf from in_xxx preview: %v", err)
+	}
+}
+
+func TestReorderFlagsHandlesTerminatorAndHelp(t *testing.T) {
+	got := reorderFlags([]string{"invoice.json", "-h"})
+	want := []string{"-h", "invoice.json"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("help reorder mismatch: got %v want %v", got, want)
+	}
+
+	got = reorderFlags([]string{"--json", "--", "-dash-file.json", "--not-a-flag"})
+	want = []string{"--json", "--", "-dash-file.json", "--not-a-flag"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("-- terminator reorder mismatch: got %v want %v", got, want)
 	}
 }

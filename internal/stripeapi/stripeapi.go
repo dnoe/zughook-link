@@ -26,15 +26,27 @@ type Client struct {
 	HTTPClient *http.Client
 }
 
+var (
+	defaultTransport = func() *http.Transport {
+		t := http.DefaultTransport.(*http.Transport).Clone()
+		t.MaxIdleConns = 64
+		t.MaxIdleConnsPerHost = 16
+		t.IdleConnTimeout = 90 * time.Second
+		return t
+	}()
+	defaultHTTPClient = &http.Client{
+		Timeout:   15 * time.Second,
+		Transport: defaultTransport,
+	}
+)
+
 // NewClient constructs a Stripe API client pinned to a known API version.
 func NewClient(apiKey string) *Client {
 	return &Client{
 		BaseURL:    DefaultBaseURL,
 		APIKey:     strings.TrimSpace(apiKey),
 		APIVersion: DefaultStripeAPIVersion,
-		HTTPClient: &http.Client{
-			Timeout: 15 * time.Second,
-		},
+		HTTPClient: defaultHTTPClient,
 	}
 }
 
@@ -49,7 +61,7 @@ func (c *Client) httpClient() *http.Client {
 	if c.HTTPClient != nil {
 		return c.HTTPClient
 	}
-	return &http.Client{Timeout: 15 * time.Second}
+	return defaultHTTPClient
 }
 
 func (c *Client) setHeaders(req *http.Request) {
@@ -245,7 +257,7 @@ func (c *Client) fetchCustomerCustomFields(ctx context.Context, customerID strin
 }
 
 func (c *Client) ensureCustomerEUVAT(ctx context.Context, customerID, cleanVAT string) error {
-	listEndpoint := fmt.Sprintf("%s/customers/%s/tax_ids", c.base(), url.PathEscape(customerID))
+	listEndpoint := fmt.Sprintf("%s/customers/%s/tax_ids?limit=100", c.base(), url.PathEscape(customerID))
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, listEndpoint, nil)
 	if err != nil {
 		return err
