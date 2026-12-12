@@ -477,3 +477,26 @@ func TestFixCommandShellInjectionHardening(t *testing.T) {
 		}
 	}
 }
+
+func TestNIT620LinesHasMoreAndISO4217Lint(t *testing.T) {
+	inv := cleanInvoice()
+	inv.Lines.HasMore = true
+	rep := CheckInvoice(inv)
+	if rep.Ready || !hasRule(rep, "STRIPE-LINES-TRUNCATED") {
+		t.Fatalf("expected STRIPE-LINES-TRUNCATED blocking error, got ready=%v findings=%+v", rep.Ready, rep.Findings)
+	}
+
+	invBadCur := cleanInvoice()
+	invBadCur.Currency = "ZZZ"
+	repCur := CheckInvoice(invBadCur)
+	if repCur.Ready || !hasRule(repCur, "BR-05") {
+		t.Fatalf("expected BR-05 blocking error for ZZZ currency, got ready=%v findings=%+v", repCur.Ready, repCur.Findings)
+	}
+
+	invJPY := cleanInvoice()
+	invJPY.Currency = "jpy"
+	repJPY := CheckInvoice(invJPY)
+	if !repJPY.Ready {
+		t.Fatalf("expected jpy to be valid ISO-4217 currency, got findings=%+v", repJPY.Findings)
+	}
+}

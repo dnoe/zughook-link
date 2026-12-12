@@ -177,7 +177,8 @@ type DiscountAmount struct {
 }
 
 type LinesWrapper struct {
-	Data []InvoiceLine `json:"data"`
+	Data    []InvoiceLine `json:"data"`
+	HasMore bool          `json:"has_more"`
 }
 
 type LinePricing struct {
@@ -270,6 +271,30 @@ var (
 		"IE": true, "IT": true, "LT": true, "LU": true, "LV": true,
 		"MT": true, "NL": true, "PL": true, "PT": true, "RO": true,
 		"SE": true, "SI": true, "SK": true,
+	}
+	iso4217Currencies = map[string]bool{
+		"AED": true, "AFN": true, "ALL": true, "AMD": true, "ANG": true, "AOA": true, "ARS": true, "AUD": true,
+		"AWG": true, "AZN": true, "BAM": true, "BBD": true, "BDT": true, "BGN": true, "BHD": true, "BIF": true,
+		"BMD": true, "BND": true, "BOB": true, "BOV": true, "BRL": true, "BSD": true, "BTN": true, "BWP": true,
+		"BYN": true, "BZD": true, "CAD": true, "CDF": true, "CHE": true, "CHF": true, "CHW": true, "CLF": true,
+		"CLP": true, "CNY": true, "COP": true, "COU": true, "CRC": true, "CUC": true, "CUP": true, "CVE": true,
+		"CZK": true, "DJF": true, "DKK": true, "DOP": true, "DZD": true, "EGP": true, "ERN": true, "ETB": true,
+		"EUR": true, "FJD": true, "FKP": true, "GBP": true, "GEL": true, "GHS": true, "GIP": true, "GMD": true,
+		"GNF": true, "GTQ": true, "GYD": true, "HKD": true, "HNL": true, "HRK": true, "HTG": true, "HUF": true,
+		"IDR": true, "ILS": true, "INR": true, "IQD": true, "IRR": true, "ISK": true, "JMD": true, "JOD": true,
+		"JPY": true, "KES": true, "KGS": true, "KHR": true, "KMF": true, "KPW": true, "KRW": true, "KWD": true,
+		"KYD": true, "KZT": true, "LAK": true, "LBP": true, "LKR": true, "LRD": true, "LSL": true, "LYD": true,
+		"MAD": true, "MDL": true, "MGA": true, "MKD": true, "MMK": true, "MNT": true, "MOP": true, "MRU": true,
+		"MUR": true, "MVR": true, "MWK": true, "MXN": true, "MXV": true, "MYR": true, "MZN": true, "NAD": true,
+		"NGN": true, "NIO": true, "NOK": true, "NPR": true, "NZD": true, "OMR": true, "PAB": true, "PEN": true,
+		"PGK": true, "PHP": true, "PKR": true, "PLN": true, "PYG": true, "QAR": true, "RON": true, "RSD": true,
+		"RUB": true, "RWF": true, "SAR": true, "SBD": true, "SCR": true, "SDG": true, "SEK": true, "SGD": true,
+		"SHP": true, "SLE": true, "SLL": true, "SOS": true, "SRD": true, "SSP": true, "STN": true, "SVC": true,
+		"SYP": true, "SZL": true, "THB": true, "TJS": true, "TMT": true, "TND": true, "TOP": true, "TRY": true,
+		"TTD": true, "TWD": true, "TZS": true, "UAH": true, "UGX": true, "USD": true, "USN": true, "UYI": true,
+		"UYU": true, "UYW": true, "UZS": true, "VED": true, "VES": true, "VND": true, "VUV": true, "WST": true,
+		"XAF": true, "XCD": true, "XCG": true, "XDR": true, "XOF": true, "XPF": true, "YER": true, "ZAR": true,
+		"ZMW": true, "ZWG": true, "ZWL": true,
 	}
 )
 
@@ -479,7 +504,7 @@ func CheckInvoice(inv *StripeInvoice) *Report {
 	}
 
 	// 3. BR-05 / BT-5: Currency Code
-	if len(strings.TrimSpace(inv.Currency)) != 3 {
+	if !iso4217Currencies[strings.ToUpper(strings.TrimSpace(inv.Currency))] {
 		rep.Findings = append(rep.Findings, Finding{
 			RuleID:   "BR-05",
 			Term:     "BT-5",
@@ -630,7 +655,16 @@ func CheckInvoice(inv *StripeInvoice) *Report {
 		})
 	}
 
-	// 12. BG-26 / BT-134-135 & BR-27: Line item periods & negative proration check
+	// 12. BG-26 / BT-134-135 & BR-27: Line item periods, pagination truncation & negative proration check
+	if inv.Lines.HasMore {
+		rep.Findings = append(rep.Findings, Finding{
+			RuleID:   "STRIPE-LINES-TRUNCATED",
+			Term:     "BG-25",
+			Severity: SeverityError,
+			Field:    "lines.has_more",
+			Message:  "Stripe invoice lines are truncated (lines.has_more=true); paginate /v1/invoices/{id}/lines before conversion.",
+		})
+	}
 	if len(inv.Lines.Data) == 0 {
 		rep.Findings = append(rep.Findings, Finding{
 			RuleID:   "BR-16",

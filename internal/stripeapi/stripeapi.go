@@ -71,12 +71,13 @@ func parseStripeErr(status int, body []byte) error {
 	return fmt.Errorf("stripe api %d: %s", status, strings.TrimSpace(string(body)))
 }
 
-// FetchInvoice retrieves a Stripe invoice expanded with customer details.
+// FetchInvoice retrieves a Stripe invoice expanded with customer details and all paginated line items.
 func (c *Client) FetchInvoice(ctx context.Context, invoiceID string) ([]byte, error) {
 	if c.APIKey == "" {
 		return nil, fmt.Errorf("STRIPE_API_KEY is required to fetch %s", invoiceID)
 	}
-	endpoint := fmt.Sprintf("%s/invoices/%s?expand[]=customer", c.base(), url.PathEscape(strings.TrimSpace(invoiceID)))
+	id := strings.TrimSpace(invoiceID)
+	endpoint := fmt.Sprintf("%s/invoices/%s?expand[]=customer&expand[]=customer.tax_ids", c.base(), url.PathEscape(id))
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, err
@@ -96,7 +97,118 @@ func (c *Client) FetchInvoice(ctx context.Context, invoiceID string) ([]byte, er
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, parseStripeErr(resp.StatusCode, body)
 	}
-	return body, nil
+	return c.expandInvoiceLines(ctx, id, body)
+}
+
+func (c *Client) expandInvoiceLines(ctx context.Context, invoiceID string, invRaw []byte) ([]byte, error) {
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(invRaw, &top); err != nil {
+		return invRaw, nil
+	}
+	linesRaw, ok := top["lines"]
+	if !ok {
+		return invRaw, nil
+	}
+	var lw struct {
+		HasMore bool              `json:"has_more"`
+		Data    []json.RawMessage `json:"data"`
+	}
+	if err := json.Unmarshal(linesRaw, &lw); err != nil || !lw.HasMore {
+		return invRaw, nil
+	}
+	var linesObj map[string]json.RawMessage
+	if err := json.Unmarshal(linesRaw, &linesObj); err != nil {
+		return nil, err
+	}
+
+	seen := make(map[string]bool, len(lw.Data))
+	combined := make([]json.RawMessage, 0, len(lw.Data))
+	var startingAfter string
+	extractID := func(item json.RawMessage) string {
+		var meta struct {
+			ID string `json:"id"`
+		}
+		if json.Unmarshal(item, &meta) == nil {
+			return strings.TrimSpace(meta.ID)
+		}
+		return ""
+	}
+	for _, item := range lw.Data {
+		combined = append(combined, item)
+		if lid := extractID(item); lid != "" {
+			seen[lid] = true
+			startingAfter = lid
+		}
+	}
+
+	hasMore := lw.HasMore
+	for page := 0; hasMore && page < 50; page++ {
+		pageURL := fmt.Sprintf("%s/invoices/%s/lines?limit=100", c.base(), url.PathEscape(invoiceID))
+		if startingAfter != "" {
+			pageURL += "&starting_after=" + url.QueryEscape(startingAfter)
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, pageURL, nil)
+		if err != nil {
+			return nil, err
+		}
+		c.setHeaders(req)
+		resp, err := c.httpClient().Do(req)
+		if err != nil {
+			return nil, fmt.Errorf("stripe paginate invoice lines: %w", err)
+		}
+		pageBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+		resp.Body.Close()
+		if readErr != nil {
+			return nil, readErr
+		}
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return nil, parseStripeErr(resp.StatusCode, pageBody)
+		}
+		var pageData struct {
+			HasMore bool              `json:"has_more"`
+			Data    []json.RawMessage `json:"data"`
+		}
+		if err := json.Unmarshal(pageBody, &pageData); err != nil {
+			return nil, fmt.Errorf("parse stripe invoice lines page: %w", err)
+		}
+		if len(pageData.Data) == 0 {
+			hasMore = false
+			break
+		}
+		lastID := startingAfter
+		for _, item := range pageData.Data {
+			lid := extractID(item)
+			if lid != "" {
+				if seen[lid] {
+					continue
+				}
+				seen[lid] = true
+				lastID = lid
+			}
+			combined = append(combined, item)
+		}
+		hasMore = pageData.HasMore
+		if lastID == "" || (hasMore && lastID == startingAfter) {
+			break
+		}
+		startingAfter = lastID
+	}
+	if hasMore {
+		return nil, fmt.Errorf("stripe invoice %s exceeded 50 line pagination pages", invoiceID)
+	}
+
+	dataBytes, err := json.Marshal(combined)
+	if err != nil {
+		return nil, err
+	}
+	linesObj["data"] = dataBytes
+	linesObj["has_more"] = json.RawMessage("false")
+	newLinesRaw, err := json.Marshal(linesObj)
+	if err != nil {
+		return nil, err
+	}
+	top["lines"] = newLinesRaw
+	return json.Marshal(top)
 }
 
 type stripeCustomField struct {

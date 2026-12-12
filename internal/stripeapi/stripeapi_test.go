@@ -2,6 +2,8 @@ package stripeapi
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -45,7 +47,7 @@ func TestFetchAndTagCustomer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if gotAuth != "Bearer sk_test_999" || gotAPIVer != DefaultStripeAPIVersion || !strings.Contains(gotFetchPath, "/invoices/in_123?expand[]=customer") {
+	if gotAuth != "Bearer sk_test_999" || gotAPIVer != DefaultStripeAPIVersion || !strings.Contains(gotFetchPath, "/invoices/in_123?expand[]=customer&expand[]=customer.tax_ids") {
 		t.Fatalf("unexpected request auth=%q ver=%q path=%q", gotAuth, gotAPIVer, gotFetchPath)
 	}
 	if !strings.Contains(string(inv), `"in_123"`) {
@@ -208,4 +210,63 @@ func TestClientDefaultsErrorsCancelAndConcurrency(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+}
+
+func TestFetchInvoicePaginatesHasMoreLines(t *testing.T) {
+	makeLine := func(idx int) map[string]any {
+		return map[string]any{"id": fmt.Sprintf("il_%02d", idx), "amount": 1000}
+	}
+	first10 := make([]map[string]any, 0, 10)
+	for i := 1; i <= 10; i++ {
+		first10 = append(first10, makeLine(i))
+	}
+	last5 := make([]map[string]any, 0, 5)
+	for i := 11; i <= 15; i++ {
+		last5 = append(last5, makeLine(i))
+	}
+
+	var sawLinesQuery string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/invoices/in_15":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": "in_15",
+				"lines": map[string]any{
+					"has_more": true,
+					"data":     first10,
+				},
+			})
+		case "/invoices/in_15/lines":
+			sawLinesQuery = r.URL.RawQuery
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"has_more": false,
+				"data":     last5,
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	c := NewClient("sk_test_pag")
+	c.BaseURL = srv.URL
+	raw, err := c.FetchInvoice(context.Background(), "in_15")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(sawLinesQuery, "limit=100") || !strings.Contains(sawLinesQuery, "starting_after=il_10") {
+		t.Fatalf("unexpected lines pagination query: %q", sawLinesQuery)
+	}
+	var out struct {
+		Lines struct {
+			HasMore bool              `json:"has_more"`
+			Data    []json.RawMessage `json:"data"`
+		} `json:"lines"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Lines.HasMore || len(out.Lines.Data) != 15 {
+		t.Fatalf("expected 15 paginated lines with has_more=false, got hasMore=%v len=%d", out.Lines.HasMore, len(out.Lines.Data))
+	}
 }
