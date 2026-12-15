@@ -13,22 +13,22 @@ import (
 // PDFA3Report summarizes structural PDF/A-3 and ZUGFeRD/Factur-X markers
 // extracted from a hybrid PDF binary using pure Go standard library packages.
 type PDFA3Report struct {
-	ByteLen            int
-	XMPPresent         bool
-	PDFAPart3          bool
-	PDFAConformance    string
-	HasFacturXXMPName  bool
-	HasConformanceXMP  bool
-	EmbeddedXML        string
-	EmbeddedXMLValid   bool
+	ByteLen           int
+	XMPPresent        bool
+	PDFAPart3         bool
+	PDFAConformance   string
+	HasFacturXXMPName bool
+	HasConformanceXMP bool
+	EmbeddedXML       string
+	EmbeddedXMLValid  bool
 }
 
 var (
-	rePartElem        = regexp.MustCompile(`pdfaid:part>\s*([0-9]+)\s*<`)
-	rePartAttr        = regexp.MustCompile(`pdfaid:part="([0-9]+)"`)
-	reConfElem        = regexp.MustCompile(`pdfaid:conformance>\s*([A-Za-z]+)\s*<`)
-	reConfAttr        = regexp.MustCompile(`pdfaid:conformance="([A-Za-z]+)"`)
-	reStreamKeyword   = regexp.MustCompile(`stream(?:\r\n|\n)`)
+	rePartElem      = regexp.MustCompile(`pdfaid:part>\s*([0-9]+)\s*<`)
+	rePartAttr      = regexp.MustCompile(`pdfaid:part="([0-9]+)"`)
+	reConfElem      = regexp.MustCompile(`pdfaid:conformance>\s*([A-Za-z]+)\s*<`)
+	reConfAttr      = regexp.MustCompile(`pdfaid:conformance="([A-Za-z]+)"`)
+	reStreamKeyword = regexp.MustCompile(`stream(?:\r\n|\n)`)
 )
 
 // InspectPDFA3 verifies PDF/A-3 headers, XMP identification/Factur-X metadata,

@@ -15,21 +15,21 @@ func TestFixtureCorpusMatrix(t *testing.T) {
 		ready bool
 		rules []string
 	}{
-		"stripe_br_co_15_drift.json":                   {ready: true, rules: []string{"BR-CO-15", "BR-DE-2"}},
-		"stripe_missing_leitweg_contact.json":          {ready: false, rules: []string{"BR-DE-15", "BR-DE-2", "BR-DE-21", "BR-10-POST"}},
-		"stripe_proration_broken.json":                 {ready: false, rules: []string{"BG-26", "BR-27", "BR-DE-15", "BR-DE-2"}},
-		"stripe_ready_b2b_de_19.json":                  {ready: true, rules: nil},
-		"stripe_ready_b2g_leitweg_alnum.json":          {ready: true, rules: nil},
-		"stripe_ready_eu_reverse_charge_fr.json":       {ready: true, rules: nil},
-		"stripe_broken_eu_reverse_charge_no_vat.json":  {ready: false, rules: []string{"BR-AE-02"}},
-		"stripe_ready_non_eu_export_us.json":           {ready: true, rules: nil},
-		"stripe_ready_paid_card_settlement.json":       {ready: true, rules: nil},
-		"stripe_ready_expanded_customer.json":          {ready: true, rules: nil},
-		"stripe_ready_mixed_vat_19_and_7.json":         {ready: true, rules: nil},
-		"stripe_broken_kitchen_sink.json":              {ready: false, rules: []string{"BR-01", "BR-02", "BR-05", "BR-DE-15", "BR-DE-1", "BR-DE-2", "BR-DE-21", "BR-08", "BR-10", "BR-10-POST", "BR-16", "BT-72", "BT-48"}},
-		"stripe_real_legacy_unexpanded_taxrate.json":   {ready: true, rules: []string{"BR-DE-2"}},
-		"stripe_real_basil_2025_03_31.json":            {ready: true, rules: []string{"BR-DE-2"}},
-		"stripe_customer_metadata_only.json":           {ready: false, rules: []string{"BR-DE-15", "BR-DE-2"}},
+		"stripe_br_co_15_drift.json":                  {ready: true, rules: []string{"BR-CO-15", "BR-DE-2"}},
+		"stripe_missing_leitweg_contact.json":         {ready: false, rules: []string{"BR-DE-15", "BR-DE-2", "BR-DE-21", "BR-10-POST"}},
+		"stripe_proration_broken.json":                {ready: false, rules: []string{"BG-26", "BR-27", "BR-DE-15", "BR-DE-2"}},
+		"stripe_ready_b2b_de_19.json":                 {ready: true, rules: nil},
+		"stripe_ready_b2g_leitweg_alnum.json":         {ready: true, rules: nil},
+		"stripe_ready_eu_reverse_charge_fr.json":      {ready: true, rules: nil},
+		"stripe_broken_eu_reverse_charge_no_vat.json": {ready: false, rules: []string{"BR-AE-02"}},
+		"stripe_ready_non_eu_export_us.json":          {ready: true, rules: nil},
+		"stripe_ready_paid_card_settlement.json":      {ready: true, rules: nil},
+		"stripe_ready_expanded_customer.json":         {ready: true, rules: nil},
+		"stripe_ready_mixed_vat_19_and_7.json":        {ready: true, rules: nil},
+		"stripe_broken_kitchen_sink.json":             {ready: false, rules: []string{"BR-01", "BR-02", "BR-05", "BR-DE-15", "BR-DE-1", "BR-DE-2", "BR-DE-21", "BR-08", "BR-10", "BR-10-POST", "BR-16", "BT-72", "BT-48"}},
+		"stripe_real_legacy_unexpanded_taxrate.json":  {ready: true, rules: []string{"BR-DE-2"}},
+		"stripe_real_basil_2025_03_31.json":           {ready: true, rules: []string{"BR-DE-2"}},
+		"stripe_customer_metadata_only.json":          {ready: false, rules: []string{"BR-DE-15", "BR-DE-2"}},
 	}
 
 	rawFiles, err := filepath.Glob("../../testdata/*.json")
@@ -225,11 +225,11 @@ func TestDetectRoundingDriftSweep(t *testing.T) {
 					lines := make([]InvoiceLine, seats)
 					for i := range lines {
 						lines[i] = InvoiceLine{
-							ID:        fmt.Sprintf("l_%d", i),
-							Amount:    unit,
-							Quantity:  1,
-							Price:     &Price{UnitAmount: unit, TaxBehavior: "inclusive"},
-							TaxRates:  []TaxRate{{Percentage: float64(rate) / 100}},
+							ID:       fmt.Sprintf("l_%d", i),
+							Amount:   unit,
+							Quantity: 1,
+							Price:    &Price{UnitAmount: unit, TaxBehavior: "inclusive"},
+							TaxRates: []TaxRate{{Percentage: float64(rate) / 100}},
 						}
 					}
 					inv := &StripeInvoice{

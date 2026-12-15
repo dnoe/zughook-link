@@ -294,7 +294,7 @@ var (
 		"YE": true, "YT": true,
 		"ZA": true, "ZM": true, "ZW": true,
 	}
-	euCountries    = map[string]bool{
+	euCountries = map[string]bool{
 		"AT": true, "BE": true, "BG": true, "CY": true, "CZ": true,
 		"DE": true, "DK": true, "EE": true, "EL": true, "ES": true,
 		"FI": true, "FR": true, "GR": true, "HR": true, "HU": true,

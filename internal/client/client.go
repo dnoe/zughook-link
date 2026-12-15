@@ -15,18 +15,18 @@ const DefaultAPIURL = "https://api.zughook.dev"
 
 // RenderResponse holds the official KoSIT-verified PDF or XML output from api.zughook.dev.
 type RenderResponse struct {
-	Profile         string         `json:"profile"`
-	Filename        string         `json:"filename"`
-	ContentType     string         `json:"content_type"`
-	DocumentB64     string         `json:"document_b64"`
-	XML             string         `json:"xml,omitempty"`
-	Watermarked     bool           `json:"watermarked"`
-	KoSITStatus     string         `json:"kosit_status"`
-	KoSITAcceptable bool           `json:"kosit_acceptable"`
-	KoSITReportHTML string         `json:"kosit_report_html"`
-	Errors          []RuleIssue    `json:"errors,omitempty"`
-	Warnings        []RuleIssue    `json:"warnings,omitempty"`
-	DurationMs      int64          `json:"duration_ms"`
+	Profile         string      `json:"profile"`
+	Filename        string      `json:"filename"`
+	ContentType     string      `json:"content_type"`
+	DocumentB64     string      `json:"document_b64"`
+	XML             string      `json:"xml,omitempty"`
+	Watermarked     bool        `json:"watermarked"`
+	KoSITStatus     string      `json:"kosit_status"`
+	KoSITAcceptable bool        `json:"kosit_acceptable"`
+	KoSITReportHTML string      `json:"kosit_report_html"`
+	Errors          []RuleIssue `json:"errors,omitempty"`
+	Warnings        []RuleIssue `json:"warnings,omitempty"`
+	DurationMs      int64       `json:"duration_ms"`
 }
 
 // RuleIssue represents a KoSIT or pre-flight validation error or warning.

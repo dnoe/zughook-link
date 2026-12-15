@@ -164,9 +164,9 @@ type VerifyXMLResponse struct {
 
 // Client is an HTTP driver for running E2E protocol assertions against any zughook instance.
 type Client struct {
-	cfg        Config
-	httpClient *http.Client
-	diffCalls  int
+	cfg         Config
+	httpClient  *http.Client
+	diffCalls   int
 	renderCalls int
 }
 

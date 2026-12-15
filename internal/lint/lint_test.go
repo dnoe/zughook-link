@@ -17,16 +17,16 @@ func makeLeitweg(grob, fein string) string {
 
 func cleanInvoice() *StripeInvoice {
 	return &StripeInvoice{
-		ID:          "in_clean_1",
-		Number:      "INV-2026-001",
-		Currency:    "eur",
-		Created:     1775001600,
-		PeriodEnd:   1777593600,
-		Paid:        true,
-		Subtotal:    10000,
-		Tax:         i64(1900),
-		Total:       11900,
-		CustomerRaw: []byte(`"cus_clean_1"`),
+		ID:            "in_clean_1",
+		Number:        "INV-2026-001",
+		Currency:      "eur",
+		Created:       1775001600,
+		PeriodEnd:     1777593600,
+		Paid:          true,
+		Subtotal:      10000,
+		Tax:           i64(1900),
+		Total:         11900,
+		CustomerRaw:   []byte(`"cus_clean_1"`),
 		CustomerName:  "Musterfirma GmbH",
 		CustomerEmail: "ap@muster.de",
 		CustomerAddress: &Address{
