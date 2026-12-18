@@ -24,20 +24,53 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Upload checksums artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-checksums
+          path: dist/checksums.txt
+          if-no-files-found: error
 
   publish-npm:
     needs: goreleaser
     runs-on: ubuntu-latest
+    env:
+      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           registry-url: https://registry.npmjs.org
-      - name: Sync npm version with git tag
+      - name: Download release checksums
+        uses: actions/download-artifact@v4
+        with:
+          name: release-checksums
+          path: dist
+      - name: Sync npm version and pin release checksums
         run: |
           VER="${GITHUB_REF_NAME#v}"
-          node -e "const fs=require('fs');const p='npm/package.json';const j=JSON.parse(fs.readFileSync(p,'utf8'));j.version=process.argv[1];fs.writeFileSync(p,JSON.stringify(j,null,2)+'\n');" "$VER"
+          node -e '
+            const fs = require("node:fs");
+            const pkgPath = "npm/package.json";
+            const checksumsRaw = fs.readFileSync("dist/checksums.txt", "utf8");
+            const checksums = {};
+            for (const rawLine of checksumsRaw.split(/\r?\n/)) {
+              const line = rawLine.trim();
+              if (!line) continue;
+              const match = line.match(/^([0-9a-fA-F]{64})\s+\*?(.+)$/);
+              if (match) {
+                checksums[match[2].trim()] = match[1].toLowerCase();
+              }
+            }
+            if (Object.keys(checksums).length === 0) {
+              throw new Error("No checksums parsed from dist/checksums.txt");
+            }
+            const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+            pkg.version = process.argv[1];
+            pkg.checksums = checksums;
+            fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + "\n");
+          ' "$VER"
       - name: Run wrapper tests
         run: node --test npm/test/wrapper.test.js
       - name: Publish @dnoe/zughook-link when NPM_TOKEN is configured
@@ -46,4 +79,3 @@ jobs:
         run: npm publish --access public
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}

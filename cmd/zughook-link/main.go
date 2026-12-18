@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -17,6 +18,8 @@ import (
 	"github.com/dnoe/zughook-link/internal/scrub"
 	"github.com/dnoe/zughook-link/internal/stripeapi"
 )
+
+const maxInputBytes = 4 << 20 // 4 MiB
 
 var (
 	version = "0.2.1"
@@ -62,7 +65,7 @@ Usage:
   zughook-link check <invoice.json | in_xxx | -> [--json]
   zughook-link scrub <invoice.json | -> [-o <scrubbed.json>]
   zughook-link tag --customer <cus_xxx> --buyer-ref <leitweg_or_po> [--vat-id <DE...>]
-  zughook-link preview <invoice.json | in_xxx | -> [--profile zugferd-2.5|xrechnung-3.0|factur-x-1.09] [--scrub] [--api-key <zh_live_...>] [--api-url <url>] [-o <dir>]
+  zughook-link preview <invoice.json | in_xxx | -> [--profile zugferd-2.5|xrechnung-3.0|xrechnung-3.0-cii|factur-x-1.09] [--scrub] [--api-key <zh_live_...>] [--api-url <url>] [-o <dir>]
   zughook-link version`)
 }
 
@@ -100,11 +103,30 @@ func sanitizeOutputFilename(rawName, contentType string) string {
 	return "out.pdf"
 }
 
+func readBounded(r io.Reader, maxBytes int64) ([]byte, error) {
+	b, err := io.ReadAll(io.LimitReader(r, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) > maxBytes {
+		return nil, fmt.Errorf("input exceeds %d byte limit", maxBytes)
+	}
+	return b, nil
+}
+
 func readInput(target string, stdin io.Reader) ([]byte, error) {
 	if target == "-" {
-		return io.ReadAll(io.LimitReader(stdin, 16<<20))
+		return readBounded(stdin, maxInputBytes)
 	}
-	return os.ReadFile(target)
+	f, err := os.Open(target)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if info, err := f.Stat(); err == nil && info.Size() > maxInputBytes {
+		return nil, fmt.Errorf("input file %s exceeds %d byte limit", target, maxInputBytes)
+	}
+	return readBounded(f, maxInputBytes)
 }
 
 func cmdCheck(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -247,7 +269,7 @@ func cmdTag(args []string, stdout, stderr io.Writer) int {
 func cmdPreview(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("preview", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	profile := fs.String("profile", "zugferd-2.5", "output profile: zugferd-2.5 | xrechnung-3.0 | factur-x-1.09")
+	profile := fs.String("profile", "zugferd-2.5", "output profile: zugferd-2.5 | xrechnung-3.0 | xrechnung-3.0-cii | factur-x-1.09")
 	doScrub := fs.Bool("scrub", false, "scrub customer PII locally before sending to API")
 	apiKey := fs.String("api-key", strings.TrimSpace(os.Getenv("ZUGHOOK_API_KEY")), "zughook API key (zh_live_...)")
 	apiURL := fs.String("api-url", strings.TrimSpace(os.Getenv("ZUGHOOK_API_URL")), "zughook API base URL")
@@ -258,7 +280,7 @@ func cmdPreview(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 1
 	}
 	if fs.NArg() != 1 {
-		fmt.Fprintln(stderr, "usage: zughook-link preview <invoice.json | in_xxx | -> [--profile zugferd-2.5|xrechnung-3.0] [--scrub] [--api-key <zh_live_...>]")
+		fmt.Fprintln(stderr, "usage: zughook-link preview <invoice.json | in_xxx | -> [--profile zugferd-2.5|xrechnung-3.0|xrechnung-3.0-cii|factur-x-1.09] [--scrub] [--api-key <zh_live_...>]")
 		return 1
 	}
 
@@ -280,6 +302,22 @@ func cmdPreview(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	defer cancel()
 	resp, err := c.Render(ctx, *profile, raw)
 	if err != nil {
+		var valErr *client.ValidationError
+		if errors.As(err, &valErr) {
+			fmt.Fprintf(stderr, "preview preflight rejected (%s):\n", nonEmpty(valErr.Message, fmt.Sprintf("HTTP %d", valErr.StatusCode)))
+			for _, iss := range valErr.Issues {
+				location := nonEmpty(iss.Field, iss.Term)
+				if location != "" {
+					fmt.Fprintf(stderr, "  [%s] %s: %s\n", nonEmpty(iss.RuleID, "PREFLIGHT"), location, iss.Message)
+				} else {
+					fmt.Fprintf(stderr, "  [%s] %s\n", nonEmpty(iss.RuleID, "PREFLIGHT"), iss.Message)
+				}
+				if iss.FixCommand != "" {
+					fmt.Fprintf(stderr, "        Fix: %s\n", iss.FixCommand)
+				}
+			}
+			return 2
+		}
 		fmt.Fprintf(stderr, "preview render failed: %v\n", err)
 		return 1
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -108,4 +109,48 @@ func TestClientDefaultsErrorsCancellationAndConcurrency(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+}
+
+func TestRenderValidationErrorAndBoundedRead(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Header.Get("Authorization") {
+		case "Bearer json422":
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			_, _ = w.Write([]byte(`{"error":"missing required EN 16931 fields","issues":[{"rule_id":"BR-DE-15","term":"BT-10","field":"metadata.zh_buyer_ref","message":"missing Leitweg-ID","fix_command":"stripe customers update cus_1 -d metadata[zh_buyer_ref]=PO-1"}]}`))
+		case "Bearer raw422":
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			_, _ = w.Write([]byte(`plain text 422`))
+		}
+	}))
+	defer srv.Close()
+
+	cJSON := New(srv.URL, "json422")
+	_, err := cJSON.Render(context.Background(), "zugferd-2.5", []byte(`{"id":"in_1"}`))
+	var valErr *ValidationError
+	if !errors.As(err, &valErr) {
+		t.Fatalf("expected *ValidationError, got %T (%v)", err, err)
+	}
+	if valErr.StatusCode != http.StatusUnprocessableEntity || len(valErr.Issues) != 1 || valErr.Issues[0].RuleID != "BR-DE-15" {
+		t.Fatalf("unexpected ValidationError fields: %+v", valErr)
+	}
+	if !strings.Contains(valErr.Error(), "missing required EN 16931 fields") {
+		t.Fatalf("unexpected ValidationError.Error(): %q", valErr.Error())
+	}
+
+	cRaw := New(srv.URL, "raw422")
+	_, err = cRaw.Render(context.Background(), "zugferd-2.5", []byte(`{"id":"in_1"}`))
+	var rawValErr *ValidationError
+	if !errors.As(err, &rawValErr) || rawValErr.Message != "plain text 422" {
+		t.Fatalf("expected fallback ValidationError, got %T (%v)", err, err)
+	}
+	if !strings.Contains((&ValidationError{StatusCode: 422, Issues: []ValidationIssue{{RuleID: "BR-DE-1"}}}).Error(), "1 issue") {
+		t.Fatalf("unexpected fallback Error() formatting")
+	}
+
+	if b, err := readBounded(strings.NewReader("abc"), 3); err != nil || string(b) != "abc" {
+		t.Fatalf("expected exact-limit readBounded to succeed, got %q err=%v", b, err)
+	}
+	if _, err := readBounded(strings.NewReader("abcd"), 3); err == nil || !strings.Contains(err.Error(), "exceeds 3 byte limit") {
+		t.Fatalf("expected bounded limit error, got %v", err)
+	}
 }

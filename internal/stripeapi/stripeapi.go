@@ -83,13 +83,49 @@ func parseStripeErr(status int, body []byte) error {
 	return fmt.Errorf("stripe api %d: %s", status, strings.TrimSpace(string(body)))
 }
 
-// FetchInvoice retrieves a Stripe invoice expanded with customer details and all paginated line items.
+func readBounded(r io.Reader, maxBytes int64) ([]byte, error) {
+	b, err := io.ReadAll(io.LimitReader(r, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) > maxBytes {
+		return nil, fmt.Errorf("stripe response exceeds %d byte limit", maxBytes)
+	}
+	return b, nil
+}
+
+func isBasilOrNewer(apiVersion string) bool {
+	v := strings.TrimSpace(apiVersion)
+	if v == "" {
+		return true
+	}
+	datePart := strings.SplitN(v, ".", 2)[0]
+	return datePart >= "2025-03-31"
+}
+
+// FetchInvoice retrieves a Stripe invoice expanded with customer details, payment/tax expansions, and all paginated line items.
 func (c *Client) FetchInvoice(ctx context.Context, invoiceID string) ([]byte, error) {
 	if c.APIKey == "" {
 		return nil, fmt.Errorf("STRIPE_API_KEY is required to fetch %s", invoiceID)
 	}
 	id := strings.TrimSpace(invoiceID)
-	endpoint := fmt.Sprintf("%s/invoices/%s?expand[]=customer&expand[]=customer.tax_ids", c.base(), url.PathEscape(id))
+	expands := []string{
+		"expand[]=customer",
+		"expand[]=customer.tax_ids",
+	}
+	if isBasilOrNewer(c.APIVersion) {
+		expands = append(expands,
+			"expand[]=payments.data.payment.payment_intent.latest_charge",
+			"expand[]=total_taxes.tax_rate_details.tax_rate",
+		)
+	} else {
+		expands = append(expands,
+			"expand[]=charge",
+			"expand[]=payment_intent.latest_charge",
+			"expand[]=total_tax_amounts.tax_rate",
+		)
+	}
+	endpoint := fmt.Sprintf("%s/invoices/%s?%s", c.base(), url.PathEscape(id), strings.Join(expands, "&"))
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, err
@@ -102,7 +138,7 @@ func (c *Client) FetchInvoice(ctx context.Context, invoiceID string) ([]byte, er
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	body, err := readBounded(resp.Body, 4<<20)
 	if err != nil {
 		return nil, err
 	}
@@ -115,7 +151,7 @@ func (c *Client) FetchInvoice(ctx context.Context, invoiceID string) ([]byte, er
 func (c *Client) expandInvoiceLines(ctx context.Context, invoiceID string, invRaw []byte) ([]byte, error) {
 	var top map[string]json.RawMessage
 	if err := json.Unmarshal(invRaw, &top); err != nil {
-		return invRaw, nil
+		return nil, fmt.Errorf("parse stripe invoice: %w", err)
 	}
 	linesRaw, ok := top["lines"]
 	if !ok {
@@ -125,7 +161,10 @@ func (c *Client) expandInvoiceLines(ctx context.Context, invoiceID string, invRa
 		HasMore bool              `json:"has_more"`
 		Data    []json.RawMessage `json:"data"`
 	}
-	if err := json.Unmarshal(linesRaw, &lw); err != nil || !lw.HasMore {
+	if err := json.Unmarshal(linesRaw, &lw); err != nil {
+		return nil, fmt.Errorf("parse stripe invoice lines: %w", err)
+	}
+	if !lw.HasMore {
 		return invRaw, nil
 	}
 	var linesObj map[string]json.RawMessage
@@ -168,7 +207,7 @@ func (c *Client) expandInvoiceLines(ctx context.Context, invoiceID string, invRa
 		if err != nil {
 			return nil, fmt.Errorf("stripe paginate invoice lines: %w", err)
 		}
-		pageBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+		pageBody, readErr := readBounded(resp.Body, 4<<20)
 		resp.Body.Close()
 		if readErr != nil {
 			return nil, readErr
@@ -240,7 +279,7 @@ func (c *Client) fetchCustomerCustomFields(ctx context.Context, customerID strin
 		return nil, fmt.Errorf("stripe get customer: %w", err)
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	body, err := readBounded(resp.Body, 1<<20)
 	if err != nil {
 		return nil, err
 	}
@@ -294,7 +333,7 @@ func (c *Client) ensureCustomerTaxID(ctx context.Context, customerID, taxType, c
 		if err != nil {
 			return fmt.Errorf("stripe list customer tax_ids: %w", err)
 		}
-		body, readErr := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		body, readErr := readBounded(resp.Body, 1<<20)
 		resp.Body.Close()
 		if readErr != nil {
 			return readErr
@@ -343,7 +382,7 @@ func (c *Client) ensureCustomerTaxID(ctx context.Context, customerID, taxType, c
 		return fmt.Errorf("stripe create tax_id: %w", err)
 	}
 	defer postResp.Body.Close()
-	postBody, err := io.ReadAll(io.LimitReader(postResp.Body, 1<<20))
+	postBody, err := readBounded(postResp.Body, 1<<20)
 	if err != nil {
 		return err
 	}
@@ -442,7 +481,7 @@ func (c *Client) TagCustomer(ctx context.Context, customerID, buyerRef, vatID st
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	body, err := readBounded(resp.Body, 1<<20)
 	if err != nil {
 		return err
 	}

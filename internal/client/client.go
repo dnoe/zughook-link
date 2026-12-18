@@ -11,7 +11,44 @@ import (
 	"time"
 )
 
-const DefaultAPIURL = "https://api.zughook.dev"
+const (
+	DefaultAPIURL        = "https://api.zughook.dev"
+	maxResponseBodyBytes = 20 << 20 // 20 MiB
+)
+
+// ValidationIssue represents a structured preflight or EN 16931 finding returned on HTTP 422.
+type ValidationIssue struct {
+	RuleID     string `json:"rule_id"`
+	Term       string `json:"term,omitempty"`
+	Field      string `json:"field,omitempty"`
+	Message    string `json:"message"`
+	FixCommand string `json:"fix_command,omitempty"`
+}
+
+// ValidationError is returned when api.zughook.dev rejects a render request with HTTP 422 preflight errors.
+type ValidationError struct {
+	StatusCode int
+	Message    string
+	Issues     []ValidationIssue
+}
+
+func (e *ValidationError) Error() string {
+	if e.Message != "" {
+		return fmt.Sprintf("zughook preflight rejected (%d): %s", e.StatusCode, e.Message)
+	}
+	return fmt.Sprintf("zughook preflight rejected (%d) with %d issue(s)", e.StatusCode, len(e.Issues))
+}
+
+func readBounded(r io.Reader, maxBytes int64) ([]byte, error) {
+	b, err := io.ReadAll(io.LimitReader(r, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) > maxBytes {
+		return nil, fmt.Errorf("response body exceeds %d byte limit", maxBytes)
+	}
+	return b, nil
+}
 
 // RenderResponse holds the official KoSIT-verified PDF or XML output from api.zughook.dev.
 type RenderResponse struct {
@@ -109,9 +146,26 @@ func (c *Client) Render(ctx context.Context, profile string, invoiceJSON []byte)
 	}
 	defer resp.Body.Close()
 
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	raw, err := readBounded(resp.Body, maxResponseBodyBytes)
 	if err != nil {
 		return nil, err
+	}
+	if resp.StatusCode == http.StatusUnprocessableEntity {
+		var payload struct {
+			Error  string            `json:"error"`
+			Issues []ValidationIssue `json:"issues"`
+		}
+		if json.Unmarshal(raw, &payload) == nil && (payload.Error != "" || len(payload.Issues) > 0) {
+			return nil, &ValidationError{
+				StatusCode: resp.StatusCode,
+				Message:    payload.Error,
+				Issues:     payload.Issues,
+			}
+		}
+		return nil, &ValidationError{
+			StatusCode: resp.StatusCode,
+			Message:    strings.TrimSpace(string(raw)),
+		}
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("zughook api %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))

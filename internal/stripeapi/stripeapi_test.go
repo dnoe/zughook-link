@@ -355,3 +355,56 @@ func TestTaxIDPaginationErrorsNonEUVATAndPreflight(t *testing.T) {
 		t.Fatalf("customer metadata was mutated before unsupported VAT check failed")
 	}
 }
+
+func TestFetchInvoiceExpansionsAndErrorPropagation(t *testing.T) {
+	var queries []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		queries = append(queries, r.URL.RawQuery)
+		switch r.URL.Path {
+		case "/invoices/in_basil":
+			_, _ = w.Write([]byte(`{"id":"in_basil","payments":{"data":[{"payment":{"payment_intent":{"latest_charge":{"id":"ch_1"}}}}]},"total_taxes":[{"tax_rate_details":{"tax_rate":{"percentage":19.0}}}]}`))
+		case "/invoices/in_legacy":
+			_, _ = w.Write([]byte(`{"id":"in_legacy","charge":{"id":"ch_0"}}`))
+		case "/invoices/in_badjson":
+			_, _ = w.Write([]byte(`{not-valid-json`))
+		case "/invoices/in_badlines":
+			_, _ = w.Write([]byte(`{"id":"in_badlines","lines":"not-an-object"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	c := NewClient("sk_test_exp")
+	c.BaseURL = srv.URL
+
+	if _, err := c.FetchInvoice(context.Background(), "in_basil"); err != nil {
+		t.Fatalf("FetchInvoice basil failed: %v", err)
+	}
+	if len(queries) == 0 ||
+		!strings.Contains(queries[0], "expand[]=payments.data.payment.payment_intent.latest_charge") ||
+		!strings.Contains(queries[0], "expand[]=total_taxes.tax_rate_details.tax_rate") {
+		t.Fatalf("expected basil expansions, got query: %v", queries)
+	}
+
+	c.APIVersion = "2024-06-20"
+	if _, err := c.FetchInvoice(context.Background(), "in_legacy"); err != nil {
+		t.Fatalf("FetchInvoice legacy failed: %v", err)
+	}
+	if len(queries) < 2 ||
+		!strings.Contains(queries[1], "expand[]=charge") ||
+		!strings.Contains(queries[1], "expand[]=payment_intent.latest_charge") ||
+		!strings.Contains(queries[1], "expand[]=total_tax_amounts.tax_rate") {
+		t.Fatalf("expected legacy expansions, got query: %v", queries)
+	}
+
+	if _, err := c.FetchInvoice(context.Background(), "in_badjson"); err == nil || !strings.Contains(err.Error(), "parse stripe invoice") {
+		t.Fatalf("expected invalid invoice JSON error propagation, got %v", err)
+	}
+	if _, err := c.FetchInvoice(context.Background(), "in_badlines"); err == nil || !strings.Contains(err.Error(), "parse stripe invoice lines") {
+		t.Fatalf("expected invalid lines JSON error propagation, got %v", err)
+	}
+	if _, err := readBounded(strings.NewReader("1234"), 3); err == nil || !strings.Contains(err.Error(), "exceeds 3 byte limit") {
+		t.Fatalf("expected bounded read limit error, got %v", err)
+	}
+}

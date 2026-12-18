@@ -246,6 +246,9 @@ func TestCmdPreviewVariants(t *testing.T) {
 		case "err":
 			w.WriteHeader(http.StatusInternalServerError)
 			_, _ = w.Write([]byte("boom"))
+		case "preflight422":
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			_, _ = w.Write([]byte(`{"error":"preflight failed","issues":[{"rule_id":"BR-DE-15","term":"BT-10","field":"metadata.zh_buyer_ref","message":"missing Leitweg-ID","fix_command":"stripe customers update cus_1 -d metadata[zh_buyer_ref]=PO-1"},{"rule_id":"BR-DE-2","message":"missing seller email"}]}`))
 		case "badb64":
 			_, _ = w.Write([]byte(`{"profile":"zugferd-2.5","filename":"out.pdf","content_type":"application/pdf","document_b64":"!!!","kosit_status":"ACCEPT","kosit_acceptable":true}`))
 		case "xml":
@@ -322,6 +325,17 @@ func TestCmdPreviewVariants(t *testing.T) {
 		t.Fatalf("expected exit 2 on KoSIT REJECT, got %d", code)
 	}
 
+	// 422 preflight rejection formats issues to stderr and exits 2.
+	mode = "preflight422"
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"preview", "-", "--api-url", srv.URL}, strings.NewReader(validInvoiceJSON), &out, &errBuf); code != 2 {
+		t.Fatalf("expected exit 2 on 422 preflight rejection, got %d (err=%s)", code, errBuf.String())
+	}
+	if !strings.Contains(errBuf.String(), "[BR-DE-15]") || !strings.Contains(errBuf.String(), "Fix: stripe customers update") || !strings.Contains(errBuf.String(), "[BR-DE-2]") {
+		t.Fatalf("expected formatted preflight issues on stderr, got: %s", errBuf.String())
+	}
+
 	// API error & invalid base64.
 	mode = "err"
 	if code := run([]string{"preview", "-", "--api-url", srv.URL}, strings.NewReader(validInvoiceJSON), &out, &errBuf); code != 1 {
@@ -330,6 +344,17 @@ func TestCmdPreviewVariants(t *testing.T) {
 	mode = "badb64"
 	if code := run([]string{"preview", "-", "--api-url", srv.URL}, strings.NewReader(validInvoiceJSON), &out, &errBuf); code != 1 {
 		t.Fatalf("expected exit 1 on bad base64, got %d", code)
+	}
+
+	// Usage output includes xrechnung-3.0-cii and factur-x-1.09.
+	out.Reset()
+	errBuf.Reset()
+	_ = run([]string{"help"}, strings.NewReader(""), &out, &errBuf)
+	if !strings.Contains(out.String(), "xrechnung-3.0-cii") || !strings.Contains(out.String(), "factur-x-1.09") {
+		t.Fatalf("expected usage to list xrechnung-3.0-cii and factur-x-1.09, got: %s", out.String())
+	}
+	if _, err := readBounded(strings.NewReader("abcd"), 3); err == nil || !strings.Contains(err.Error(), "exceeds 3 byte limit") {
+		t.Fatalf("expected readBounded limit error, got %v", err)
 	}
 
 	// preview also supports live Stripe in_xxx lookup.
