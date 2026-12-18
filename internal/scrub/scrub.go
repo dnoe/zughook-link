@@ -8,10 +8,12 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/dnoe/zughook-link/internal/lint"
 )
 
 var (
-	idPrefixes     = []string{"cus_", "in_", "sub_", "pi_", "ch_", "il_", "si_", "di_", "txr_", "price_", "prod_"}
+	stripeIDRe     = regexp.MustCompile(`\b(?:cus|in|sub|pi|ch|il|si|di|txr|price|prod|pm|py|inpay|txi|cn|ii|mandate|acct|card|ba|src)_[A-Za-z0-9_]+`)
 	leitweg3PartRe = regexp.MustCompile(`^\d{2,12}-[0-9A-Za-z]{1,30}-\d{2}$`)
 	leitweg2PartRe = regexp.MustCompile(`^\d{2,12}-\d{2}$`)
 	isoDateRe      = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
@@ -69,15 +71,15 @@ func scrubField(key string, v any) any {
 			return ""
 		}
 		switch lower {
-		case "customer_name", "name", "legal_name", "account_name", "recipient_name", "seller_contact_name":
+		case "customer_name", "name", "legal_name", "account_name", "recipient_name", "seller_contact_name", "account_holder_name", "trading_name":
 			return deterministicCompany(typed)
 		case "customer_email", "email", "seller_email":
-			return deterministicEmail(typed)
+			return scrubEmail(typed)
 		case "customer_phone", "phone", "seller_phone":
-			return "+49 30 901820"
+			return scrubPhone(typed)
 		case "line1", "street":
 			return "Musterstraße 1"
-		case "line2":
+		case "line2", "address_line2":
 			return ""
 		case "city":
 			return "Berlin"
@@ -85,12 +87,27 @@ func scrubField(key string, v any) any {
 			return "10115"
 		case "state":
 			return "BE"
+		case "number":
+			return "INV-SCRUBBED-" + strings.ToUpper(shortHash(typed)[:6])
+		case "footer", "memo", "statement_descriptor":
+			return "redacted_" + shortHash(typed)
+		case "mandate":
+			if scrubbed := scrubStripeIDs(typed); scrubbed != typed {
+				return scrubbed
+			}
+			return "mandate_scrubbed_" + shortHash(typed)
+		case "registration_id":
+			return "HRB 10000"
+		case "creditor_id":
+			return "DE98ZZZ09999999999"
+		case "seller_bic":
+			return scrubBIC(typed)
 		case "zh_buyer_ref":
 			return scrubBuyerRef(typed)
 		case "zh_vat_id", "seller_vat_id":
 			return maskVATID(typed)
 		case "zh_debited_iban", "seller_iban", "iban":
-			return "DE89370400440532013000"
+			return scrubIBAN(typed)
 		case "seller_tax_number":
 			return "12/345/67890"
 		case "value":
@@ -99,24 +116,20 @@ func scrubField(key string, v any) any {
 				return maskVATID(typed)
 			}
 			if looksLikeLeitweg(typed) {
-				return "04011000-1234512345-06"
+				return scrubLeitweg(typed)
 			}
 			if looksLikeEIN(typed) {
 				return "REG-SCRUBBED-01"
 			}
-			return typed
-		case "invoice_pdf", "hosted_invoice_url":
+			return scrubStripeIDs(typed)
+		case "invoice_pdf", "hosted_invoice_url", "receipt_url", "hosted_voucher_url":
 			return "https://pay.stripe.com/invoice/scrubbed/pdf"
 		default:
-			for _, pfx := range idPrefixes {
-				if strings.HasPrefix(typed, pfx) {
-					return pfx + "scrubbed_" + shortHash(typed)
-				}
-			}
-			if strings.Contains(typed, "@") && strings.Contains(typed, ".") {
+			out := scrubStripeIDs(typed)
+			if strings.Contains(out, "@") && strings.Contains(out, ".") {
 				return deterministicEmail(typed)
 			}
-			return typed
+			return out
 		}
 	case map[string]any:
 		if lower == "metadata" {
@@ -128,7 +141,7 @@ func scrubField(key string, v any) any {
 					case "zh_vat_id":
 						typed[mk] = maskVATID(s)
 					case "zh_debited_iban":
-						typed[mk] = "DE89370400440532013000"
+						typed[mk] = scrubIBAN(s)
 					case "zh_fx_rate", "zh_fx_source", "zh_tax_category", "zh_exemption_reason":
 						typed[mk] = s
 					default:
@@ -163,6 +176,9 @@ func scrubField(key string, v any) any {
 		if lower == "custom_fields" {
 			for _, item := range typed {
 				if m, ok := item.(map[string]any); ok {
+					cfName, _ := m["name"].(string)
+					lowerCFName := strings.ToLower(strings.TrimSpace(cfName))
+					isLeitwegField := lowerCFName == "leitweg-id" || lowerCFName == "leitweg_id" || lowerCFName == "leitweg"
 					for ck, cv := range m {
 						lck := strings.ToLower(ck)
 						if lck == "name" {
@@ -170,10 +186,16 @@ func scrubField(key string, v any) any {
 						}
 						if lck == "value" {
 							if vs, ok := cv.(string); ok && vs != "" {
-								if looksLikeVAT(vs) {
+								if isLeitwegField {
+									if looksLikeLeitweg(vs) {
+										m[ck] = scrubLeitweg(vs)
+									} else {
+										m[ck] = "bad-leitweg-scrubbed"
+									}
+								} else if looksLikeVAT(vs) {
 									m[ck] = maskVATID(vs)
 								} else if looksLikeLeitweg(vs) {
-									m[ck] = "04011000-1234512345-06"
+									m[ck] = scrubLeitweg(vs)
 								} else if looksLikeEIN(vs) {
 									m[ck] = "REG-SCRUBBED-01"
 								} else {
@@ -204,6 +226,13 @@ func scrubTaxIDItems(items []any) {
 		if !ok {
 			continue
 		}
+		for k, v := range m {
+			lk := strings.ToLower(k)
+			if lk == "value" || lk == "type" || lk == "object" {
+				continue
+			}
+			m[k] = scrubField(k, v)
+		}
 		valStr, ok := m["value"].(string)
 		if !ok || valStr == "" {
 			continue
@@ -220,11 +249,57 @@ func maskTaxIDEntry(typ, val string) string {
 	return "REG-SCRUBBED-01"
 }
 
+func scrubStripeIDs(s string) string {
+	return stripeIDRe.ReplaceAllStringFunc(s, func(match string) string {
+		idx := strings.IndexByte(match, '_')
+		if idx < 0 {
+			return match
+		}
+		pfx := match[:idx+1]
+		return pfx + "scrubbed_" + shortHash(match)
+	})
+}
+
 func scrubBuyerRef(orig string) string {
 	if looksLikeLeitweg(orig) {
-		return "04011000-1234512345-06"
+		return scrubLeitweg(orig)
 	}
 	return "PO-SCRUBBED-01"
+}
+
+func scrubLeitweg(orig string) string {
+	if lint.ValidateLeitwegID(orig) == nil {
+		return "04011000-1234512345-06"
+	}
+	return "04011000-1234512345-00"
+}
+
+func scrubIBAN(orig string) string {
+	if lint.ValidateIBAN(orig) == nil {
+		return "DE89370400440532013000"
+	}
+	return "DE00370400440532013000"
+}
+
+func scrubBIC(orig string) string {
+	if lint.ValidateBIC(orig) == nil {
+		return "COBADEFFXXX"
+	}
+	return "INVALID-BIC"
+}
+
+func scrubEmail(orig string) string {
+	if lint.IsValidEmail(orig) {
+		return deterministicEmail(orig)
+	}
+	return "invalid-email"
+}
+
+func scrubPhone(orig string) string {
+	if lint.IsValidContactPhone(orig) {
+		return "+49 30 901820"
+	}
+	return "-"
 }
 
 func shortHash(s string) string {
@@ -242,6 +317,9 @@ func deterministicEmail(orig string) string {
 
 func maskVATID(orig string) string {
 	clean := strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(orig), " ", ""))
+	if lint.ValidateVATID(clean) != nil {
+		return "INVALID-VAT"
+	}
 	if len(clean) >= 2 && clean[0] >= 'A' && clean[0] <= 'Z' && clean[1] >= 'A' && clean[1] <= 'Z' {
 		return clean[:2] + "123456789"
 	}

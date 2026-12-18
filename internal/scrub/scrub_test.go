@@ -5,6 +5,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/dnoe/zughook-link/internal/lint"
 )
 
 func TestScrubJSONPreservesAmountsAndRedactsPII(t *testing.T) {
@@ -85,7 +87,7 @@ func TestScrubAllFieldTypesAndHelpers(t *testing.T) {
 		"paid": true,
 		"total": 4900,
 		"metadata": {
-			"zh_buyer_ref": "991-12345-67",
+			"zh_buyer_ref": "991-12345-73",
 			"zh_vat_id": "fr 9988776655",
 			"internal_deal_id": "deal-9876",
 			"empty_key": ""
@@ -138,7 +140,7 @@ func TestScrubAllFieldTypesAndHelpers(t *testing.T) {
 		"cus_nested",
 		"Acme Real GmbH", "real@acme.de", "+49 89 5551234", "Max Real",
 		"https://pay.stripe.com/secret-pdf", "https://invoice.stripe.com/secret-url",
-		"ceo@secret-corp.de", "991-12345-67", "fr 9988776655", "deal-9876",
+		"ceo@secret-corp.de", "991-12345-73", "fr 9988776655", "deal-9876",
 		"DE987654321", "04011000-9999999999-12",
 		"Secret Street 9", "Suite 400", "Munich", "80331", "BY",
 		"AT987654321", "Anna Seller", "anna@vendor.de", "+49 30 777777",
@@ -240,6 +242,146 @@ func TestScrubExpandedTaxIDsMetadataAndTwoPartLeitweg(t *testing.T) {
 	for i, w := range want {
 		if got := tids[i].(map[string]any)["value"]; got != w {
 			t.Fatalf("tax_id[%d] = %v, want %q", i, got, w)
+		}
+	}
+}
+
+func TestScrubURLIDsCapabilityURLsAndInvalidErrorClasses(t *testing.T) {
+	input := `{
+		"id": "in_liveSecret99",
+		"number": "RE-2026-PRIVATE-77",
+		"currency": "eur",
+		"created": 1775001600,
+		"period_end": 1777593600,
+		"paid": true,
+		"total": 11900,
+		"tax": 1900,
+		"footer": "Confidential wire instructions",
+		"memo": "Internal VIP deal",
+		"statement_descriptor": "ACME PRIVATE",
+		"receipt_url": "https://pay.stripe.com/receipts/payments/ch_tok_secret99/rcpt_secret",
+		"hosted_voucher_url": "https://payments.stripe.com/voucher/py_secret88",
+		"payment_intent": "pi_secret1",
+		"charge": {
+			"id": "ch_secret2",
+			"receipt_url": "https://pay.stripe.com/receipts/charges/ch_secret2/secret_token",
+			"payment_method": "pm_secret3",
+			"payment_method_details": {
+				"sepa_debit": {"mandate": "mandate_secret4", "bank_code": "37040044"},
+				"card": {"id": "card_secret5"}
+			}
+		},
+		"payments": {"url": "/v1/invoices/in_liveSecret99/payments", "data": [{"id": "inpay_secret6", "payment": {"payment_intent": "pi_secret7"}}]},
+		"customer": {
+			"id": "cus_liveSecret88",
+			"name": "Secret GmbH",
+			"email": "a@secret.de, b@secret.de",
+			"phone": "no-digits",
+			"tax_ids": {
+				"url": "/v1/customers/cus_liveSecret88/tax_ids",
+				"data": [{"id": "txi_secret8", "type": "eu_vat", "value": "UK999888777"}]
+			}
+		},
+		"customer_name": "Secret GmbH",
+		"customer_email": "a@secret.de, b@secret.de",
+		"customer_phone": "no-digits",
+		"customer_address": {"line1": "Geheimweg 5", "city": "Berlin", "postal_code": "10115", "country": "DE"},
+		"customer_tax_ids": [{"type": "eu_vat", "value": "UK999888777"}],
+		"metadata": {"zh_buyer_ref": "04011000-1234512345-99"},
+		"seller_profile": {
+			"legal_name": "Secret Vendor GmbH",
+			"trading_name": "Secret Vendor Brand",
+			"street": "Str 1",
+			"address_line2": "3. OG",
+			"city": "Berlin",
+			"postal_code": "10115",
+			"country": "DE",
+			"seller_vat_id": "ZZBAD99",
+			"seller_iban": "DE99370400440532013000",
+			"seller_bic": "BADBIC!",
+			"seller_contact_name": "Max",
+			"seller_phone": "n/a",
+			"seller_email": "one@vendor.de, two@vendor.de",
+			"registration_id": "HRB 999999",
+			"creditor_id": "DE98ZZZ01234567890"
+		},
+		"total_tax_amounts": [{"amount": 1900, "inclusive": false, "tax_rate": {"id": "txr_secret9", "percentage": 19}}],
+		"lines": {
+			"url": "/v1/invoices/in_liveSecret99/lines",
+			"data": [{
+				"id": "il_secret10",
+				"invoice_item": "ii_secret11",
+				"amount": 10000,
+				"quantity": 1,
+				"period": {"start": 1775001600, "end": 1777593600}
+			}]
+		},
+		"extras": {
+			"py": "py_extra1",
+			"cn": "cn_extra2",
+			"acct": "acct_extra3",
+			"ba": "ba_extra4",
+			"src": "src_extra5",
+			"account_holder_name": "Secret Holder GmbH",
+			"mandate": "SEPA-MANDATE-SECRET-1"
+		}
+	}`
+
+	origRep, err := lint.CheckJSON([]byte(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	scrubbed, err := ScrubJSON([]byte(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(scrubbed)
+
+	leaks := []string{
+		"in_liveSecret99", "cus_liveSecret88", "RE-2026-PRIVATE-77",
+		"Confidential wire instructions", "Internal VIP deal", "ACME PRIVATE",
+		"rcpt_secret", "py_secret88", "pi_secret1", "ch_secret2", "secret_token",
+		"pm_secret3", "mandate_secret4", "card_secret5", "inpay_secret6", "pi_secret7",
+		"txi_secret8", "UK999888777", "ZZBAD99", "DE99370400440532013000",
+		"Secret Vendor Brand", "3. OG", "HRB 999999", "DE98ZZZ01234567890",
+		"one@vendor.de", "two@vendor.de", "a@secret.de", "b@secret.de",
+		"txr_secret9", "il_secret10", "ii_secret11",
+		"py_extra1", "cn_extra2", "acct_extra3", "ba_extra4", "src_extra5",
+		"Secret Holder GmbH", "SEPA-MANDATE-SECRET-1", "04011000-1234512345-99",
+	}
+	for _, leak := range leaks {
+		if strings.Contains(s, leak) {
+			t.Errorf("ScrubJSON leaked %q in:\n%s", leak, s)
+		}
+	}
+
+	scrubRep, err := lint.CheckJSON(scrubbed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if scrubRep.Ready {
+		t.Fatalf("ScrubJSON turned invalid invoice into READY")
+	}
+	origRules := map[string]bool{}
+	for _, f := range origRep.Findings {
+		if f.Severity == lint.SeverityError {
+			origRules[f.RuleID] = true
+		}
+	}
+	scrubRules := map[string]bool{}
+	for _, f := range scrubRep.Findings {
+		if f.Severity == lint.SeverityError {
+			scrubRules[f.RuleID] = true
+		}
+	}
+	for rule := range origRules {
+		if !scrubRules[rule] {
+			t.Errorf("error rule %s lost after ScrubJSON (orig=%v scrub=%v)", rule, origRules, scrubRules)
+		}
+	}
+	for _, wantRule := range []string{"BR-DE-15", "BR-DE-19", "BR-DE-27", "BR-DE-28", "BT-31", "BT-48", "BT-86"} {
+		if !scrubRules[wantRule] {
+			t.Errorf("expected error rule %s preserved after ScrubJSON, got %v", wantRule, scrubRules)
 		}
 	}
 }

@@ -65,7 +65,7 @@
   },
   "seller_profile": {
     "legal_name": "Evil Spoofed Seller GmbH",
-    "vat_id": "DE999999999",
+    "seller_vat_id": "DE999999999",
     "street": "Spoofstr. 1",
     "city": "Bonn",
     "postal_code": "53111",

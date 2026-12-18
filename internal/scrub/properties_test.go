@@ -55,10 +55,17 @@ func TestScrubCorpusLeakProofAndLintCompatible(t *testing.T) {
 			}
 
 			// Every numeric monetary amount and timestamp must match byte-for-byte semantically.
-			if out.Total != orig.Total || out.Subtotal != orig.Subtotal || out.Created != orig.Created || out.PeriodEnd != orig.PeriodEnd {
+			if out.Total != orig.Total || (orig.Subtotal == nil) != (out.Subtotal == nil) || (orig.Subtotal != nil && *orig.Subtotal != *out.Subtotal) || out.Created != orig.Created || out.PeriodEnd != orig.PeriodEnd {
+				var origSub, outSub int64
+				if orig.Subtotal != nil {
+					origSub = *orig.Subtotal
+				}
+				if out.Subtotal != nil {
+					outSub = *out.Subtotal
+				}
 				t.Fatalf("monetary/timestamp drift after scrub: orig=(%d,%d,%d,%d) out=(%d,%d,%d,%d)",
-					orig.Total, orig.Subtotal, orig.Created, orig.PeriodEnd,
-					out.Total, out.Subtotal, out.Created, out.PeriodEnd)
+					orig.Total, origSub, orig.Created, orig.PeriodEnd,
+					out.Total, outSub, out.Created, out.PeriodEnd)
 			}
 			if (orig.Tax == nil) != (out.Tax == nil) || (orig.Tax != nil && *orig.Tax != *out.Tax) {
 				t.Fatalf("tax field altered during scrub")

@@ -256,43 +256,83 @@ func (c *Client) fetchCustomerCustomFields(ctx context.Context, customerID strin
 	return cust.InvoiceSettings.CustomFields, nil
 }
 
-func (c *Client) ensureCustomerEUVAT(ctx context.Context, customerID, cleanVAT string) error {
-	listEndpoint := fmt.Sprintf("%s/customers/%s/tax_ids?limit=100", c.base(), url.PathEscape(customerID))
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, listEndpoint, nil)
-	if err != nil {
-		return err
+func stripeTaxIDTypeForVAT(cleanVAT string) (string, error) {
+	if len(cleanVAT) < 2 {
+		return "", fmt.Errorf("invalid VAT ID %q", cleanVAT)
 	}
-	c.setHeaders(req)
-	resp, err := c.httpClient().Do(req)
-	if err != nil {
-		return fmt.Errorf("stripe list customer tax_ids: %w", err)
+	prefix := strings.ToUpper(cleanVAT[:2])
+	switch prefix {
+	case "AT", "BE", "BG", "CY", "CZ", "DE", "DK", "EE", "EL", "GR",
+		"ES", "FI", "FR", "HR", "HU", "IE", "IT", "LT", "LU", "LV",
+		"MT", "NL", "PL", "PT", "RO", "SE", "SI", "SK", "XI":
+		return "eu_vat", nil
+	case "GB":
+		return "gb_vat", nil
+	case "CH":
+		return "ch_vat", nil
+	case "NO":
+		return "no_vat", nil
+	default:
+		return "", fmt.Errorf("unsupported Stripe VAT prefix %q for automatic tax_ids tagging (supported: EU/XI/EL, GB, CH, NO)", prefix)
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	resp.Body.Close()
-	if err != nil {
-		return err
-	}
-	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+}
+
+func (c *Client) ensureCustomerTaxID(ctx context.Context, customerID, taxType, cleanVAT string) error {
+	baseEndpoint := fmt.Sprintf("%s/customers/%s/tax_ids", c.base(), url.PathEscape(customerID))
+	var startingAfter string
+	for page := 0; page < 50; page++ {
+		listEndpoint := baseEndpoint + "?limit=100"
+		if startingAfter != "" {
+			listEndpoint += "&starting_after=" + url.QueryEscape(startingAfter)
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, listEndpoint, nil)
+		if err != nil {
+			return err
+		}
+		c.setHeaders(req)
+		resp, err := c.httpClient().Do(req)
+		if err != nil {
+			return fmt.Errorf("stripe list customer tax_ids: %w", err)
+		}
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		resp.Body.Close()
+		if readErr != nil {
+			return readErr
+		}
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return parseStripeErr(resp.StatusCode, body)
+		}
 		var existing struct {
-			Data []struct {
+			HasMore bool `json:"has_more"`
+			Data    []struct {
+				ID    string `json:"id"`
 				Type  string `json:"type"`
 				Value string `json:"value"`
 			} `json:"data"`
 		}
-		if json.Unmarshal(body, &existing) == nil {
-			for _, tid := range existing.Data {
-				if strings.EqualFold(tid.Type, "eu_vat") && strings.EqualFold(strings.ReplaceAll(tid.Value, " ", ""), cleanVAT) {
-					return nil
-				}
+		if err := json.Unmarshal(body, &existing); err != nil {
+			return fmt.Errorf("parse stripe customer tax_ids: %w", err)
+		}
+		for _, tid := range existing.Data {
+			if strings.EqualFold(tid.Type, taxType) && strings.EqualFold(strings.ReplaceAll(tid.Value, " ", ""), cleanVAT) {
+				return nil
 			}
 		}
+		if !existing.HasMore || len(existing.Data) == 0 {
+			break
+		}
+		lastID := strings.TrimSpace(existing.Data[len(existing.Data)-1].ID)
+		if lastID == "" || lastID == startingAfter {
+			break
+		}
+		startingAfter = lastID
 	}
 
 	form := url.Values{
-		"type":  {"eu_vat"},
+		"type":  {taxType},
 		"value": {cleanVAT},
 	}
-	postReq, err := http.NewRequestWithContext(ctx, http.MethodPost, listEndpoint, strings.NewReader(form.Encode()))
+	postReq, err := http.NewRequestWithContext(ctx, http.MethodPost, baseEndpoint, strings.NewReader(form.Encode()))
 	if err != nil {
 		return err
 	}
@@ -337,8 +377,14 @@ func (c *Client) TagCustomer(ctx context.Context, customerID, buyerRef, vatID st
 	if len(buyerRef) > 140 {
 		return fmt.Errorf("buyer-ref exceeds Stripe custom_fields value limit of 140 characters (%d)", len(buyerRef))
 	}
+	var taxType string
 	if cleanVAT != "" {
 		if err := lint.ValidateVATID(cleanVAT); err != nil {
+			return err
+		}
+		var err error
+		taxType, err = stripeTaxIDTypeForVAT(cleanVAT)
+		if err != nil {
 			return err
 		}
 	}
@@ -405,7 +451,7 @@ func (c *Client) TagCustomer(ctx context.Context, customerID, buyerRef, vatID st
 	}
 
 	if cleanVAT != "" {
-		if err := c.ensureCustomerEUVAT(ctx, customerID, cleanVAT); err != nil {
+		if err := c.ensureCustomerTaxID(ctx, customerID, taxType, cleanVAT); err != nil {
 			return err
 		}
 	}

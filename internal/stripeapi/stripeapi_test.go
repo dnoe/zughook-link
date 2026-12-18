@@ -34,6 +34,9 @@ func TestFetchAndTagCustomer(t *testing.T) {
 			}
 			_, _ = w.Write([]byte(`{"data":[{"type":"us_ein","value":"94-1234567"}]}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/customers/cus_123/tax_ids":
+			if r.URL.RawQuery != "" {
+				t.Errorf("unexpected query parameters on POST /tax_ids: %q", r.URL.RawQuery)
+			}
 			raw, _ := io.ReadAll(r.Body)
 			gotTaxIDPostBody = string(raw)
 			_, _ = w.Write([]byte(`{"id":"txi_1","type":"eu_vat","value":"DE123456789"}`))
@@ -271,5 +274,84 @@ func TestFetchInvoicePaginatesHasMoreLines(t *testing.T) {
 	}
 	if out.Lines.HasMore || len(out.Lines.Data) != 15 {
 		t.Fatalf("expected 15 paginated lines with has_more=false, got hasMore=%v len=%d", out.Lines.HasMore, len(out.Lines.Data))
+	}
+}
+
+func TestTaxIDPaginationErrorsNonEUVATAndPreflight(t *testing.T) {
+	var postedTypes []string
+	var cusUnsupportedMutated bool
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/tax_ids") && r.URL.RawQuery != "" {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"message":"unknown parameter limit on POST"}}`))
+			return
+		}
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/customers/cus_paginated/tax_ids":
+			if r.URL.Query().Get("starting_after") == "txi_page1" {
+				_, _ = w.Write([]byte(`{"has_more":false,"data":[{"id":"txi_page2","type":"eu_vat","value":"DE298765432"}]}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"has_more":true,"data":[{"id":"txi_page1","type":"us_ein","value":"94-1234567"}]}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/customers/cus_paginated/tax_ids":
+			t.Errorf("should not POST tax_id already found on page 2")
+		case r.Method == http.MethodGet && r.URL.Path == "/customers/cus_list_err/tax_ids":
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`{"error":{"message":"tax_id list boom"}}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/customers/cus_list_err/tax_ids":
+			t.Errorf("should not POST tax_id when GET list failed")
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/tax_ids"):
+			_, _ = w.Write([]byte(`{"has_more":false,"data":[]}`))
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/tax_ids"):
+			raw, _ := io.ReadAll(r.Body)
+			vals, _ := url.ParseQuery(string(raw))
+			postedTypes = append(postedTypes, vals.Get("type")+"="+vals.Get("value"))
+			_, _ = w.Write([]byte(`{"id":"txi_ok"}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/customers/cus_unsupported":
+			cusUnsupportedMutated = true
+			_, _ = w.Write([]byte(`{"id":"cus_unsupported"}`))
+		default:
+			_, _ = w.Write([]byte(`{"id":"ok"}`))
+		}
+	}))
+	defer srv.Close()
+
+	c := NewClient("sk_test_tax")
+	c.BaseURL = srv.URL
+
+	// 1. Paginated GET dedup finds DE298765432 on page 2 and skips POST.
+	if err := c.TagCustomer(context.Background(), "cus_paginated", "", "DE298765432"); err != nil {
+		t.Fatalf("paginated tax_ids check failed: %v", err)
+	}
+
+	// 2. Non-2xx GET tax_ids must propagate error and skip POST.
+	if err := c.TagCustomer(context.Background(), "cus_list_err", "", "DE123456789"); err == nil || !strings.Contains(err.Error(), "tax_id list boom") {
+		t.Fatalf("expected GET tax_ids error propagation, got %v", err)
+	}
+
+	// 3. GB/CH/NO VAT prefixes map to gb_vat/ch_vat/no_vat cleanly without query string on POST.
+	for _, tc := range []struct {
+		vat  string
+		want string
+	}{
+		{"GB123456789", "gb_vat=GB123456789"},
+		{"CHE123456789MWST", "ch_vat=CHE123456789MWST"},
+		{"NO987654321MVA", "no_vat=NO987654321MVA"},
+	} {
+		if err := c.TagCustomer(context.Background(), "cus_non_eu", "", tc.vat); err != nil {
+			t.Fatalf("TagCustomer(%s) failed: %v", tc.vat, err)
+		}
+	}
+	if len(postedTypes) != 3 || postedTypes[0] != "gb_vat=GB123456789" || postedTypes[1] != "ch_vat=CHE123456789MWST" || postedTypes[2] != "no_vat=NO987654321MVA" {
+		t.Fatalf("unexpected non-EU VAT tax_id posts: %v", postedTypes)
+	}
+
+	// 4. Unsupported VAT prefix with --buyer-ref must fail upfront before POST /customers/{id}.
+	if err := c.TagCustomer(context.Background(), "cus_unsupported", "PO-1", "US123456789"); err == nil || !strings.Contains(err.Error(), "unsupported Stripe VAT prefix") {
+		t.Fatalf("expected unsupported prefix error, got %v", err)
+	}
+	if cusUnsupportedMutated {
+		t.Fatalf("customer metadata was mutated before unsupported VAT check failed")
 	}
 }

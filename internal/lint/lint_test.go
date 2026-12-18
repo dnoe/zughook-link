@@ -23,7 +23,7 @@ func cleanInvoice() *StripeInvoice {
 		Created:       1775001600,
 		PeriodEnd:     1777593600,
 		Paid:          true,
-		Subtotal:      10000,
+		Subtotal:      i64(10000),
 		Tax:           i64(1900),
 		Total:         11900,
 		CustomerRaw:   []byte(`"cus_clean_1"`),
@@ -54,6 +54,9 @@ func cleanInvoice() *StripeInvoice {
 		},
 		SellerProfile: &SellerProfile{
 			LegalName:   "Seller GmbH",
+			Street:      "Hauptstr. 1",
+			City:        "Berlin",
+			PostalCode:  "10115",
 			ContactName: "Max Mustermann",
 			Phone:       "+49 30 901820",
 			Email:       "billing@seller.de",
@@ -289,6 +292,7 @@ func TestCheckInvoiceReadyAndAllRules(t *testing.T) {
 		inv2 := cleanInvoice()
 		inv2.Metadata = map[string]string{"zh_buyer_ref": "PO-EU"}
 		inv2.Tax = i64(0)
+		inv2.Total = 10000
 		inv2.TotalTaxAmounts = nil
 		inv2.CustomerAddress.Country = "FR"
 		inv2.CustomerTaxIDs = []TaxID{{Type: "us_ein", Value: "94-1234567"}}
@@ -308,7 +312,7 @@ func TestCheckInvoiceReadyAndAllRules(t *testing.T) {
 		// Nil Tax sums from TotalTaxAmounts; inclusive with mixed exclusive line + discount + line TaxRates override.
 		inv := cleanInvoice()
 		inv.Tax = nil
-		inv.Subtotal = 10000
+		inv.Subtotal = i64(10000)
 		inv.Total = 10000
 		inv.TotalTaxAmounts = []TaxAmount{
 			{Amount: 1597, Inclusive: true, TaxRate: TaxRateRef{Expanded: &TaxRate{Percentage: 19}}},
