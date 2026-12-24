@@ -64,27 +64,35 @@ func printUsage(w io.Writer) {
 Usage:
   zughook-link check <invoice.json | in_xxx | -> [--json]
   zughook-link scrub <invoice.json | -> [-o <scrubbed.json>]
-  zughook-link tag --customer <cus_xxx> --buyer-ref <leitweg_or_po> [--vat-id <DE...>]
+  zughook-link tag --customer <cus_xxx> [--buyer-ref <leitweg_or_po>] [--vat-id <DE...>]
   zughook-link preview <invoice.json | in_xxx | -> [--profile zugferd-2.5|xrechnung-3.0|xrechnung-3.0-cii|factur-x-1.09] [--scrub] [--api-key <zh_live_...>] [--api-url <url>] [-o <dir>]
   zughook-link version`)
 }
 
+func looksLikeStripeInvoiceID(target string) bool {
+	return strings.HasPrefix(target, "in_") &&
+		!strings.HasSuffix(strings.ToLower(target), ".json") &&
+		!strings.ContainsAny(target, `/\`)
+}
+
 func readInvoiceInput(target, stripeAPIURL, stripeVersion string, stdin io.Reader) ([]byte, error) {
-	if strings.HasPrefix(target, "in_") {
-		apiKey := strings.TrimSpace(os.Getenv("STRIPE_API_KEY"))
-		if apiKey == "" {
-			return nil, fmt.Errorf("STRIPE_API_KEY must be set in env when using a live Stripe invoice ID (in_...)")
+	if target != "-" {
+		if _, err := os.Stat(target); err != nil && looksLikeStripeInvoiceID(target) {
+			apiKey := strings.TrimSpace(os.Getenv("STRIPE_API_KEY"))
+			if apiKey == "" {
+				return nil, fmt.Errorf("STRIPE_API_KEY must be set in env when using a live Stripe invoice ID (in_...)")
+			}
+			sc := stripeapi.NewClient(apiKey)
+			if stripeAPIURL != "" {
+				sc.BaseURL = stripeAPIURL
+			}
+			if stripeVersion != "" {
+				sc.APIVersion = stripeVersion
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			return sc.FetchInvoice(ctx, target)
 		}
-		sc := stripeapi.NewClient(apiKey)
-		if stripeAPIURL != "" {
-			sc.BaseURL = stripeAPIURL
-		}
-		if stripeVersion != "" {
-			sc.APIVersion = stripeVersion
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		return sc.FetchInvoice(ctx, target)
 	}
 	return readInput(target, stdin)
 }
@@ -136,6 +144,11 @@ func cmdCheck(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	stripeAPIURL := fs.String("stripe-api-url", "", "Override Stripe API base URL")
 	stripeVersion := fs.String("stripe-version", stripeapi.DefaultStripeAPIVersion, "Stripe-Version API header for in_xxx lookups")
 	if err := fs.Parse(reorderFlags(args)); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			fs.SetOutput(stdout)
+			fs.Usage()
+			return 0
+		}
 		return 1
 	}
 	if fs.NArg() != 1 {
@@ -199,6 +212,11 @@ func cmdScrub(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	outPath := fs.String("o", "", "output file path (defaults to stdout)")
 	if err := fs.Parse(reorderFlags(args)); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			fs.SetOutput(stdout)
+			fs.Usage()
+			return 0
+		}
 		return 1
 	}
 	if fs.NArg() != 1 {
@@ -236,10 +254,15 @@ func cmdTag(args []string, stdout, stderr io.Writer) int {
 	baseURL := fs.String("stripe-api-url", "", "Override Stripe API base URL")
 	stripeVersion := fs.String("stripe-version", stripeapi.DefaultStripeAPIVersion, "Stripe-Version API header")
 	if err := fs.Parse(reorderFlags(args)); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			fs.SetOutput(stdout)
+			fs.Usage()
+			return 0
+		}
 		return 1
 	}
 	if strings.TrimSpace(*customerID) == "" || (strings.TrimSpace(*buyerRef) == "" && strings.TrimSpace(*vatID) == "") {
-		fmt.Fprintln(stderr, "usage: zughook-link tag --customer <cus_xxx> --buyer-ref <leitweg_or_po> [--vat-id <DE...>]")
+		fmt.Fprintln(stderr, "usage: zughook-link tag --customer <cus_xxx> [--buyer-ref <leitweg_or_po>] [--vat-id <DE...>]")
 		return 1
 	}
 	if strings.TrimSpace(*buyerRef) != "" && lint.IsLeitwegID(*buyerRef) {
@@ -277,6 +300,11 @@ func cmdPreview(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	stripeAPIURL := fs.String("stripe-api-url", "", "Override Stripe API base URL")
 	stripeVersion := fs.String("stripe-version", stripeapi.DefaultStripeAPIVersion, "Stripe-Version API header for in_xxx lookups")
 	if err := fs.Parse(reorderFlags(args)); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			fs.SetOutput(stdout)
+			fs.Usage()
+			return 0
+		}
 		return 1
 	}
 	if fs.NArg() != 1 {

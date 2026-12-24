@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"regexp"
 	"strings"
 
@@ -13,12 +14,19 @@ import (
 )
 
 var (
-	stripeIDRe     = regexp.MustCompile(`\b(?:cus|in|sub|pi|ch|il|si|di|txr|price|prod|pm|py|inpay|txi|cn|ii|mandate|acct|card|ba|src)_[A-Za-z0-9_]+`)
+	stripeIDRe     = regexp.MustCompile(`\b(?:cus|in|sub|pi|ch|il|si|di|txr|price|prod|pm|py|inpay|txi|cn|ii|mandate|acct|card|ba|src|txn|seti|evt|cs|cnli|promo|re|tr|po|tax|inrtem)_[A-Za-z0-9_]+`)
 	leitweg3PartRe = regexp.MustCompile(`^\d{2,12}-[0-9A-Za-z]{1,30}-\d{2}$`)
 	leitweg2PartRe = regexp.MustCompile(`^\d{2,12}-\d{2}$`)
 	isoDateRe      = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
+	isoCountryRe   = regexp.MustCompile(`^[A-Z]{2}$`)
 	vatShapeRe     = regexp.MustCompile(`^[A-Z]{2}[0-9A-Z+*]{2,14}$`)
 	einShapeRe     = regexp.MustCompile(`^\d{2}-\d{7}$`)
+
+	stripeEnumLiterals = map[string]bool{
+		"price_details": true,
+		"card_present":  true,
+		"in_progress":   true,
+	}
 )
 
 // ScrubJSON deterministically replaces customer PII and Stripe object IDs in Stripe Invoice JSON
@@ -29,6 +37,10 @@ func ScrubJSON(raw []byte) ([]byte, error) {
 	var doc any
 	if err := dec.Decode(&doc); err != nil {
 		return nil, fmt.Errorf("decode json for scrub: %w", err)
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); err != io.EOF {
+		return nil, fmt.Errorf("decode json for scrub: unexpected trailing data")
 	}
 	doc = scrubValue("", doc)
 	var buf bytes.Buffer
@@ -89,8 +101,22 @@ func scrubField(key string, v any) any {
 			return "BE"
 		case "number":
 			return "INV-SCRUBBED-" + strings.ToUpper(shortHash(typed)[:6])
-		case "footer", "memo", "statement_descriptor":
+		case "footer", "memo", "statement_descriptor", "statement_descriptor_suffix", "description", "receipt_number":
 			return "redacted_" + shortHash(typed)
+		case "ip_address", "ip":
+			return "192.0.2.1"
+		case "bank_code", "branch_code":
+			return "00000000"
+		case "last4":
+			return "0000"
+		case "fingerprint":
+			return "fp_scrubbed_" + shortHash(typed)
+		case "account_number":
+			return "000123456789"
+		case "routing_number":
+			return "110000000"
+		case "cardholder_name":
+			return deterministicCompany(typed)
 		case "mandate":
 			if scrubbed := scrubStripeIDs(typed); scrubbed != typed {
 				return scrubbed
@@ -100,7 +126,7 @@ func scrubField(key string, v any) any {
 			return "HRB 10000"
 		case "creditor_id":
 			return "DE98ZZZ09999999999"
-		case "seller_bic":
+		case "seller_bic", "bic":
 			return scrubBIC(typed)
 		case "zh_buyer_ref":
 			return scrubBuyerRef(typed)
@@ -122,7 +148,7 @@ func scrubField(key string, v any) any {
 				return "REG-SCRUBBED-01"
 			}
 			return scrubStripeIDs(typed)
-		case "invoice_pdf", "hosted_invoice_url", "receipt_url", "hosted_voucher_url":
+		case "invoice_pdf", "hosted_invoice_url", "receipt_url", "hosted_voucher_url", "hosted_instructions_url":
 			return "https://pay.stripe.com/invoice/scrubbed/pdf"
 		default:
 			out := scrubStripeIDs(typed)
@@ -142,6 +168,13 @@ func scrubField(key string, v any) any {
 						typed[mk] = maskVATID(s)
 					case "zh_debited_iban":
 						typed[mk] = scrubIBAN(s)
+					case "zh_delivery_country":
+						cc := strings.ToUpper(strings.TrimSpace(s))
+						if isoCountryRe.MatchString(cc) {
+							typed[mk] = cc
+						} else {
+							typed[mk] = "invalid-cc"
+						}
 					case "zh_fx_rate", "zh_fx_source", "zh_tax_category", "zh_exemption_reason":
 						typed[mk] = s
 					default:
@@ -251,6 +284,9 @@ func maskTaxIDEntry(typ, val string) string {
 
 func scrubStripeIDs(s string) string {
 	return stripeIDRe.ReplaceAllStringFunc(s, func(match string) string {
+		if stripeEnumLiterals[match] {
+			return match
+		}
 		idx := strings.IndexByte(match, '_')
 		if idx < 0 {
 			return match

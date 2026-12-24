@@ -22,6 +22,7 @@ const validInvoiceJSON = `{
 	"subtotal": 10000,
 	"tax": 1900,
 	"total": 11900,
+	"total_tax_amounts": [{"amount": 1900, "inclusive": false, "taxable_amount": 10000, "tax_rate": {"id": "txr_19", "percentage": 19.0}}],
 	"customer": "cus_valid_cli",
 	"customer_name": "Kunde GmbH",
 	"customer_email": "ap@kunde.de",

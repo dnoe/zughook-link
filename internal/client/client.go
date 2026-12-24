@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -93,8 +95,42 @@ var (
 	defaultHTTPClient = &http.Client{
 		Timeout:   30 * time.Second,
 		Transport: defaultTransport,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return fmt.Errorf("stopped after 10 redirects")
+			}
+			prev := via[len(via)-1].URL
+			if strings.EqualFold(prev.Scheme, "https") && strings.EqualFold(req.URL.Scheme, "http") {
+				return fmt.Errorf("refusing redirect downgrade from https to http: %s", req.URL.Redacted())
+			}
+			if !strings.EqualFold(prev.Host, req.URL.Host) {
+				return fmt.Errorf("refusing cross-host redirect from %s to %s", prev.Host, req.URL.Host)
+			}
+			return nil
+		},
 	}
 )
+
+func validateBaseURL(raw string) error {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return fmt.Errorf("invalid api url %q: %w", raw, err)
+	}
+	if strings.EqualFold(u.Scheme, "https") {
+		return nil
+	}
+	if strings.EqualFold(u.Scheme, "http") {
+		host := u.Hostname()
+		if strings.EqualFold(host, "localhost") {
+			return nil
+		}
+		if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+			return nil
+		}
+		return fmt.Errorf("refusing non-HTTPS api url %q for non-loopback host", raw)
+	}
+	return fmt.Errorf("unsupported api url scheme %q (expected https)", u.Scheme)
+}
 
 // New constructs a Zughook API client.
 func New(baseURL, apiKey string) *Client {
@@ -111,6 +147,9 @@ func New(baseURL, apiKey string) *Client {
 
 // Render submits a Stripe invoice JSON payload for official KoSIT validation and ZUGFeRD/XRechnung generation.
 func (c *Client) Render(ctx context.Context, profile string, invoiceJSON []byte) (*RenderResponse, error) {
+	if err := validateBaseURL(c.BaseURL); err != nil {
+		return nil, err
+	}
 	path := "/v1/sandbox/render"
 	if c.APIKey != "" {
 		path = "/v1/render"

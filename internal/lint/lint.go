@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	_ "time/tzdata"
 )
 
 // Severity describes whether a finding blocks EN 16931 / KoSIT compliance.
@@ -574,6 +575,25 @@ func normalizeStripeInvoice(inv *StripeInvoice) {
 			}
 			l.Price = p
 		}
+		if l.AmountExTax == nil && len(l.Taxes) > 0 && len(l.Discounts) == 0 {
+			allIncl := true
+			hasNonZeroTax := false
+			var lineTaxSum int64
+			for _, bt := range l.Taxes {
+				if !strings.EqualFold(bt.TaxBehavior, "inclusive") {
+					allIncl = false
+					break
+				}
+				if bt.Amount != 0 {
+					hasNonZeroTax = true
+				}
+				lineTaxSum += bt.Amount
+			}
+			if allIncl && hasNonZeroTax {
+				ex := l.Amount - lineTaxSum
+				l.AmountExTax = &ex
+			}
+		}
 	}
 	scaleStripeInvoiceMonetaryAmounts(inv)
 }
@@ -705,6 +725,16 @@ func hasFundingIBAN(inv *StripeInvoice) bool {
 
 // CheckJSON parses raw Stripe Invoice JSON and runs 14 deterministic EN 16931 / BR-DE checks.
 func CheckJSON(data []byte) (*Report, error) {
+	var env struct {
+		Object string `json:"object"`
+		Type   string `json:"type"`
+		Data   struct {
+			Object json.RawMessage `json:"object"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(data, &env); err == nil && env.Object == "event" && len(env.Data.Object) > 0 {
+		return nil, fmt.Errorf("input appears to be a Stripe webhook event envelope (%q); pass .data.object instead", env.Type)
+	}
 	var inv StripeInvoice
 	if err := json.Unmarshal(data, &inv); err != nil {
 		return nil, fmt.Errorf("parse stripe invoice json: %w", err)
@@ -729,6 +759,14 @@ func shellQuotePOSIX(s string) string {
 
 // CheckInvoice runs 14 deterministic EN 16931 / BR-DE readiness checks against a parsed StripeInvoice.
 func CheckInvoice(inv *StripeInvoice) *Report {
+	if inv != nil {
+		if raw, err := json.Marshal(inv); err == nil {
+			var cloned StripeInvoice
+			if err := json.Unmarshal(raw, &cloned); err == nil {
+				inv = &cloned
+			}
+		}
+	}
 	subtotalFinding := reconcileSubtotalFinding(inv)
 	normalizeStripeInvoice(inv)
 
@@ -1359,18 +1397,27 @@ func resolveBuyerRef(inv *StripeInvoice, cust *expandedCustomer) (val, source, c
 }
 
 func resolveBuyerVATDetailed(inv *StripeInvoice, cust *expandedCustomer) (euVAT, regID, custMetaOnly string) {
+	var firstInvalidEUVAT string
 	for _, tid := range inv.CustomerTaxIDs {
 		v := strings.TrimSpace(tid.Value)
 		if v == "" {
 			continue
 		}
 		if strings.EqualFold(strings.TrimSpace(tid.Type), "eu_vat") {
-			if euVAT == "" {
-				euVAT = strings.ToUpper(strings.ReplaceAll(v, " ", ""))
+			norm := strings.ToUpper(strings.ReplaceAll(v, " ", ""))
+			if ValidateVATID(norm) == nil {
+				if euVAT == "" {
+					euVAT = norm
+				}
+			} else if firstInvalidEUVAT == "" {
+				firstInvalidEUVAT = norm
 			}
 		} else if regID == "" {
 			regID = v
 		}
+	}
+	if euVAT == "" {
+		euVAT = firstInvalidEUVAT
 	}
 	if euVAT != "" {
 		return euVAT, regID, ""
@@ -1579,23 +1626,6 @@ func resolveInvoiceDefaultRateBps(inv *StripeInvoice, known []int64, rateByTaxRa
 				return d
 			}
 		}
-	}
-	if inv.Tax != nil && *inv.Tax != 0 {
-		netBase := int64(0)
-		if inv.Subtotal != nil {
-			netBase = *inv.Subtotal
-		}
-		if netBase == 0 {
-			for _, l := range inv.Lines.Data {
-				netBase += l.Amount
-			}
-		}
-		if netBase != 0 {
-			if d, ok := deriveRateBps(*inv.Tax, &netBase, false, known); ok && d > 0 {
-				return d
-			}
-		}
-		return 1900
 	}
 	return 0
 }
@@ -1875,8 +1905,10 @@ func detectRoundingDriftDetailed(inv *StripeInvoice, known []int64, rateByTaxRat
 				netByRate[lineRate] -= lineDiscRaw
 			}
 		}
-		grossByRate[lineRate] += l.Amount
-		totalGross += l.Amount
+		if l.Amount > 0 {
+			grossByRate[lineRate] += l.Amount
+			totalGross += l.Amount
+		}
 	}
 
 	if !anyLineDiscount && len(inv.TotalDiscountAmounts) > 0 {
@@ -2013,6 +2045,9 @@ func detectRoundingDriftDetailed(inv *StripeInvoice, known []int64, rateByTaxRat
 			return expectedTax - stripeTax, true, 0
 		}
 		return 0, true, 0
+	}
+	if expectedTax != stripeTax {
+		return expectedTax - stripeTax, true, totalDrift
 	}
 	if expectedTax == stripeTax && netSum+expectedTax == inv.Total {
 		return 0, true, 0

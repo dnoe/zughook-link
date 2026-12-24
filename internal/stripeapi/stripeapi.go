@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -37,8 +38,42 @@ var (
 	defaultHTTPClient = &http.Client{
 		Timeout:   15 * time.Second,
 		Transport: defaultTransport,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return fmt.Errorf("stopped after 10 redirects")
+			}
+			prev := via[len(via)-1].URL
+			if strings.EqualFold(prev.Scheme, "https") && strings.EqualFold(req.URL.Scheme, "http") {
+				return fmt.Errorf("refusing redirect downgrade from https to http: %s", req.URL.Redacted())
+			}
+			if !strings.EqualFold(prev.Host, req.URL.Host) {
+				return fmt.Errorf("refusing cross-host redirect from %s to %s", prev.Host, req.URL.Host)
+			}
+			return nil
+		},
 	}
 )
+
+func validateBaseURL(raw string) error {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return fmt.Errorf("invalid stripe api url %q: %w", raw, err)
+	}
+	if strings.EqualFold(u.Scheme, "https") {
+		return nil
+	}
+	if strings.EqualFold(u.Scheme, "http") {
+		host := u.Hostname()
+		if strings.EqualFold(host, "localhost") {
+			return nil
+		}
+		if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+			return nil
+		}
+		return fmt.Errorf("refusing non-HTTPS stripe api url %q for non-loopback host", raw)
+	}
+	return fmt.Errorf("unsupported stripe api url scheme %q (expected https)", u.Scheme)
+}
 
 // NewClient constructs a Stripe API client pinned to a known API version.
 func NewClient(apiKey string) *Client {
@@ -107,6 +142,9 @@ func isBasilOrNewer(apiVersion string) bool {
 func (c *Client) FetchInvoice(ctx context.Context, invoiceID string) ([]byte, error) {
 	if c.APIKey == "" {
 		return nil, fmt.Errorf("STRIPE_API_KEY is required to fetch %s", invoiceID)
+	}
+	if err := validateBaseURL(c.base()); err != nil {
+		return nil, err
 	}
 	id := strings.TrimSpace(invoiceID)
 	expands := []string{
@@ -352,11 +390,17 @@ func (c *Client) fetchCustomerCustomFields(ctx context.Context, customerID strin
 		return nil, parseStripeErr(resp.StatusCode, body)
 	}
 	var cust struct {
+		Deleted         bool `json:"deleted"`
 		InvoiceSettings struct {
 			CustomFields []stripeCustomField `json:"custom_fields"`
 		} `json:"invoice_settings"`
 	}
-	_ = json.Unmarshal(body, &cust)
+	if err := json.Unmarshal(body, &cust); err != nil {
+		return nil, fmt.Errorf("parse stripe customer %s: %w", customerID, err)
+	}
+	if cust.Deleted {
+		return nil, fmt.Errorf("stripe customer %s has been deleted", customerID)
+	}
 	return cust.InvoiceSettings.CustomFields, nil
 }
 
@@ -417,10 +461,26 @@ func (c *Client) ensureCustomerTaxID(ctx context.Context, customerID, taxType, c
 		if err := json.Unmarshal(body, &existing); err != nil {
 			return fmt.Errorf("parse stripe customer tax_ids: %w", err)
 		}
+		alreadyExists := false
+		var invalidIDs []string
 		for _, tid := range existing.Data {
-			if strings.EqualFold(tid.Type, taxType) && strings.EqualFold(strings.ReplaceAll(tid.Value, " ", ""), cleanVAT) {
-				return nil
+			if strings.EqualFold(tid.Type, taxType) {
+				val := strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(tid.Value), " ", ""))
+				if strings.EqualFold(val, cleanVAT) {
+					alreadyExists = true
+				} else if strings.EqualFold(taxType, "eu_vat") && lint.ValidateVATID(val) != nil && strings.TrimSpace(tid.ID) != "" {
+					invalidIDs = append(invalidIDs, strings.TrimSpace(tid.ID))
+				}
 			}
+		}
+		if alreadyExists {
+			for _, badID := range invalidIDs {
+				c.deleteCustomerTaxID(ctx, customerID, badID)
+			}
+			return nil
+		}
+		for _, badID := range invalidIDs {
+			c.deleteCustomerTaxID(ctx, customerID, badID)
 		}
 		if !existing.HasMore || len(existing.Data) == 0 {
 			break
@@ -461,12 +521,30 @@ func (c *Client) ensureCustomerTaxID(ctx context.Context, customerID, taxType, c
 	return nil
 }
 
+func (c *Client) deleteCustomerTaxID(ctx context.Context, customerID, taxID string) {
+	delURL := fmt.Sprintf("%s/customers/%s/tax_ids/%s", c.base(), url.PathEscape(customerID), url.PathEscape(taxID))
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, delURL, nil)
+	if err != nil {
+		return
+	}
+	c.setHeaders(req)
+	resp, err := c.httpClient().Do(req)
+	if err != nil {
+		return
+	}
+	_, _ = readBounded(resp.Body, 1<<20)
+	resp.Body.Close()
+}
+
 // TagCustomer propagates BT-10 (invoice_settings.custom_fields + metadata[zh_buyer_ref]) and
 // BT-48 (Customer Tax ID type=eu_vat + metadata[zh_vat_id]) onto a Stripe Customer so future
 // invoice.finalized webhook events inherit compliant values automatically.
 func (c *Client) TagCustomer(ctx context.Context, customerID, buyerRef, vatID string) error {
 	if c.APIKey == "" {
 		return fmt.Errorf("STRIPE_API_KEY is required to tag customer %s", customerID)
+	}
+	if err := validateBaseURL(c.base()); err != nil {
+		return err
 	}
 	customerID = strings.TrimSpace(customerID)
 	if !strings.HasPrefix(customerID, "cus_") {
@@ -529,6 +607,9 @@ func (c *Client) TagCustomer(ctx context.Context, customerID, buyerRef, vatID st
 		form.Set("metadata[zh_buyer_ref]", buyerRef)
 	}
 	if cleanVAT != "" {
+		if err := c.ensureCustomerTaxID(ctx, customerID, taxType, cleanVAT); err != nil {
+			return err
+		}
 		form.Set("metadata[zh_vat_id]", cleanVAT)
 	}
 
@@ -552,12 +633,6 @@ func (c *Client) TagCustomer(ctx context.Context, customerID, buyerRef, vatID st
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return parseStripeErr(resp.StatusCode, body)
-	}
-
-	if cleanVAT != "" {
-		if err := c.ensureCustomerTaxID(ctx, customerID, taxType, cleanVAT); err != nil {
-			return err
-		}
 	}
 	return nil
 }
