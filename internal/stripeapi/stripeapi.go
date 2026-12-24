@@ -115,7 +115,8 @@ func (c *Client) FetchInvoice(ctx context.Context, invoiceID string) ([]byte, er
 	}
 	if isBasilOrNewer(c.APIVersion) {
 		expands = append(expands,
-			"expand[]=payments.data.payment.payment_intent.latest_charge",
+			"expand[]=payments.data.payment.payment_intent",
+			"expand[]=payments.data.payment.charge",
 			"expand[]=total_taxes.tax_rate_details.tax_rate",
 		)
 	} else {
@@ -145,7 +146,71 @@ func (c *Client) FetchInvoice(ctx context.Context, invoiceID string) ([]byte, er
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, parseStripeErr(resp.StatusCode, body)
 	}
+	body = c.hydrateBasilLatestCharge(ctx, body)
 	return c.expandInvoiceLines(ctx, id, body)
+}
+
+func (c *Client) hydrateBasilLatestCharge(ctx context.Context, invRaw []byte) []byte {
+	var top map[string]any
+	if json.Unmarshal(invRaw, &top) != nil {
+		return invRaw
+	}
+	paymentsObj, ok := top["payments"].(map[string]any)
+	if !ok {
+		return invRaw
+	}
+	data, ok := paymentsObj["data"].([]any)
+	if !ok {
+		return invRaw
+	}
+	changed := false
+	for _, entry := range data {
+		pm, ok := entry.(map[string]any)
+		if !ok {
+			continue
+		}
+		payObj, ok := pm["payment"].(map[string]any)
+		if !ok {
+			continue
+		}
+		pi, ok := payObj["payment_intent"].(map[string]any)
+		if !ok {
+			continue
+		}
+		chID, ok := pi["latest_charge"].(string)
+		if !ok || !strings.HasPrefix(chID, "ch_") {
+			continue
+		}
+		chURL := fmt.Sprintf("%s/charges/%s", c.base(), url.PathEscape(chID))
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, chURL, nil)
+		if err != nil {
+			continue
+		}
+		c.setHeaders(req)
+		resp, err := c.httpClient().Do(req)
+		if err != nil {
+			continue
+		}
+		chBody, readErr := readBounded(resp.Body, 1<<20)
+		resp.Body.Close()
+		if readErr != nil || resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			continue
+		}
+		var chObj map[string]any
+		if json.Unmarshal(chBody, &chObj) != nil {
+			continue
+		}
+		pi["latest_charge"] = chObj
+		changed = true
+	}
+	if !changed {
+		return invRaw
+	}
+	out, err := json.Marshal(top)
+	if err != nil {
+		return invRaw
+	}
+	return out
 }
 
 func (c *Client) expandInvoiceLines(ctx context.Context, invoiceID string, invRaw []byte) ([]byte, error) {

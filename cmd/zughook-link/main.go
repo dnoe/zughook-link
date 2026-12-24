@@ -22,7 +22,7 @@ import (
 const maxInputBytes = 4 << 20 // 4 MiB
 
 var (
-	version = "0.2.1"
+	version = "0.2.2"
 	commit  = "dev"
 )
 
@@ -349,7 +349,7 @@ func cmdPreview(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "KoSIT Verdict: %s | Profile: %s | Saved: %s, %s (%dms)\n",
 		resp.KoSITStatus, resp.Profile, docPath, reportPath, resp.DurationMs)
 	if *apiKey == "" {
-		fmt.Fprintln(stdout, "Automate every Stripe invoice.finalized webhook in production ($19/mo): https://zughook.dev/start")
+		fmt.Fprintln(stdout, "Automate every Stripe invoice.finalized webhook in production ($29/mo): https://zughook.dev/start")
 	}
 	if !resp.KoSITAcceptable {
 		return 2

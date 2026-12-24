@@ -568,7 +568,7 @@ func normalizeStripeInvoice(inv *StripeInvoice) {
 			if len(l.TaxAmounts) > 0 {
 				if l.TaxAmounts[0].Inclusive {
 					p.TaxBehavior = "inclusive"
-				} else if l.Taxes != nil && l.Taxes[0].TaxBehavior != "" {
+				} else if len(l.Taxes) > 0 && l.Taxes[0].TaxBehavior != "" {
 					p.TaxBehavior = l.Taxes[0].TaxBehavior
 				}
 			}

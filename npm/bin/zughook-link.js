@@ -167,7 +167,8 @@ async function downloadBuffer(url, fetchImpl = fetch, opts = {}) {
 
 function extractArchive(archivePath, destDir, ext) {
   if (ext === "tar.gz") {
-    execFileSync("tar", ["--no-same-owner", "--no-same-permissions", "-xzf", archivePath, "-C", destDir], { stdio: "pipe" });
+    // Use portable -o (no-same-owner) instead of GNU-only --no-same-permissions so BusyBox tar on Alpine works.
+    execFileSync("tar", ["-o", "-xzf", archivePath, "-C", destDir], { stdio: "pipe" });
     return;
   }
   if (ext === "zip") {
@@ -229,6 +230,10 @@ async function ensureBinary(opts = {}) {
   const binPath = path.join(cacheDir, target.binName);
 
   if (!opts.force && fs.existsSync(binPath)) {
+    const st = fs.lstatSync(binPath);
+    if (st.isSymbolicLink() || !st.isFile()) {
+      throw new Error(`Refusing non-regular cached binary or symlink at ${binPath}`);
+    }
     return binPath;
   }
 

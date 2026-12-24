@@ -251,6 +251,15 @@ test("ensureBinary uses pinned checksums, rejects tampered archives and symlinks
     }
     const leftovers = fs.readdirSync(parallelDir).filter((name) => name.startsWith(".tmp-"));
     assert.equal(leftovers.length, 0);
+
+    // 7. Cached symlink at binPath must be rejected on cache hit.
+    const symCacheDir = path.join(cacheRoot, "sym-cache");
+    fs.mkdirSync(symCacheDir, { recursive: true });
+    fs.symlinkSync("/bin/sh", path.join(symCacheDir, target.binName));
+    await assert.rejects(
+      () => wrapper.ensureBinary({ baseUrl, cacheDir: symCacheDir }),
+      /Refusing non-regular cached binary or symlink/
+    );
   } finally {
     srv.close();
     fs.rmSync(workDir, { recursive: true, force: true });

@@ -14,19 +14,15 @@ Performs offline pre-flight EN 16931 / `BR-DE-*` linting, deterministic client-s
 
 Download the archive for your OS/arch plus `checksums.txt` from [GitHub Releases](https://github.com/dnoe/zughook-link/releases).
 
-**2. Zero-dependency Homebrew or `npx` wrapper (Node 18+, verifies SHA-256 checksums):**
+**2. Homebrew (macOS / Linux) or Go toolchain:**
 
 ```bash
 brew install dnoe/tap/zughook-link
 # or
-npx @dnoe/zughook-link check invoice.json
-```
-
-**3. Go toolchain or local build:**
-
-```bash
 go install github.com/dnoe/zughook-link/cmd/zughook-link@latest
 ```
+
+*(The `@dnoe/zughook-link` npm wrapper in `npm/` downloads release binaries and verifies SHA-256 checksums once published to `registry.npmjs.org`.)*
 
 Or build from source:
 

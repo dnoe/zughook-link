@@ -358,11 +358,20 @@ func TestTaxIDPaginationErrorsNonEUVATAndPreflight(t *testing.T) {
 
 func TestFetchInvoiceExpansionsAndErrorPropagation(t *testing.T) {
 	var queries []string
+	var sawChargeFetch bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		queries = append(queries, r.URL.RawQuery)
+		for _, exp := range r.URL.Query()["expand[]"] {
+			if strings.Count(exp, ".") >= 4 {
+				t.Errorf("Stripe expand[] %q exceeds 4-level max depth", exp)
+			}
+		}
 		switch r.URL.Path {
 		case "/invoices/in_basil":
-			_, _ = w.Write([]byte(`{"id":"in_basil","payments":{"data":[{"payment":{"payment_intent":{"latest_charge":{"id":"ch_1"}}}}]},"total_taxes":[{"tax_rate_details":{"tax_rate":{"percentage":19.0}}}]}`))
+			_, _ = w.Write([]byte(`{"id":"in_basil","payments":{"data":[{"payment":{"payment_intent":{"id":"pi_1","latest_charge":"ch_hydrated_1"}}}]},"total_taxes":[{"tax_rate_details":{"tax_rate":{"percentage":19.0}}}]}`))
+		case "/charges/ch_hydrated_1":
+			sawChargeFetch = true
+			_, _ = w.Write([]byte(`{"id":"ch_hydrated_1","payment_method_details":{"type":"card"}}`))
 		case "/invoices/in_legacy":
 			_, _ = w.Write([]byte(`{"id":"in_legacy","charge":{"id":"ch_0"}}`))
 		case "/invoices/in_badjson":
@@ -378,24 +387,36 @@ func TestFetchInvoiceExpansionsAndErrorPropagation(t *testing.T) {
 	c := NewClient("sk_test_exp")
 	c.BaseURL = srv.URL
 
-	if _, err := c.FetchInvoice(context.Background(), "in_basil"); err != nil {
+	rawBasil, err := c.FetchInvoice(context.Background(), "in_basil")
+	if err != nil {
 		t.Fatalf("FetchInvoice basil failed: %v", err)
 	}
 	if len(queries) == 0 ||
-		!strings.Contains(queries[0], "expand[]=payments.data.payment.payment_intent.latest_charge") ||
+		!strings.Contains(queries[0], "expand[]=payments.data.payment.payment_intent") ||
+		!strings.Contains(queries[0], "expand[]=payments.data.payment.charge") ||
 		!strings.Contains(queries[0], "expand[]=total_taxes.tax_rate_details.tax_rate") {
-		t.Fatalf("expected basil expansions, got query: %v", queries)
+		t.Fatalf("expected 4-level basil expansions, got query: %v", queries)
+	}
+	if !sawChargeFetch || !strings.Contains(string(rawBasil), `"payment_method_details"`) {
+		t.Fatalf("expected hydrated latest_charge ch_hydrated_1, sawChargeFetch=%v body=%s", sawChargeFetch, rawBasil)
 	}
 
 	c.APIVersion = "2024-06-20"
 	if _, err := c.FetchInvoice(context.Background(), "in_legacy"); err != nil {
 		t.Fatalf("FetchInvoice legacy failed: %v", err)
 	}
-	if len(queries) < 2 ||
-		!strings.Contains(queries[1], "expand[]=charge") ||
-		!strings.Contains(queries[1], "expand[]=payment_intent.latest_charge") ||
-		!strings.Contains(queries[1], "expand[]=total_tax_amounts.tax_rate") {
-		t.Fatalf("expected legacy expansions, got query: %v", queries)
+	legacyQuery := ""
+	for _, q := range queries {
+		if strings.Contains(q, "total_tax_amounts.tax_rate") {
+			legacyQuery = q
+			break
+		}
+	}
+	if legacyQuery == "" ||
+		!strings.Contains(legacyQuery, "expand[]=charge") ||
+		!strings.Contains(legacyQuery, "expand[]=payment_intent.latest_charge") ||
+		!strings.Contains(legacyQuery, "expand[]=total_tax_amounts.tax_rate") {
+		t.Fatalf("expected legacy expansions, got queries: %v", queries)
 	}
 
 	if _, err := c.FetchInvoice(context.Background(), "in_badjson"); err == nil || !strings.Contains(err.Error(), "parse stripe invoice") {

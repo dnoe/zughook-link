@@ -505,3 +505,25 @@ func TestNIT620LinesHasMoreAndISO4217Lint(t *testing.T) {
 		t.Fatalf("expected jpy to be valid ISO-4217 currency, got findings=%+v", repJPY.Findings)
 	}
 }
+
+func TestEmptyTaxesSliceNoPanic(t *testing.T) {
+	raw := []byte(`{
+		"id": "in_empty_taxes",
+		"number": "INV-EMPTY-TAX",
+		"currency": "eur",
+		"created": 1775001600,
+		"period_end": 1777593600,
+		"paid": true,
+		"subtotal": 10000,
+		"tax": 1900,
+		"total": 11900,
+		"customer_name": "Buyer GmbH",
+		"customer_email": "ap@buyer.de",
+		"customer_address": {"line1": "Ring 1", "city": "Berlin", "postal_code": "10115", "country": "DE"},
+		"metadata": {"zh_buyer_ref": "PO-TAX-EMPTY"},
+		"lines": {"data": [{"id": "il_1", "description": "Seat", "amount": 10000, "quantity": 1, "pricing": {"unit_amount_decimal": "10000"}, "taxes": [], "tax_amounts": [{"amount": 1900, "inclusive": false, "tax_rate": {"percentage": 19}}]}]}
+	}`)
+	if _, err := CheckJSON(raw); err != nil {
+		t.Fatalf("CheckJSON panicked or failed on empty taxes slice: %v", err)
+	}
+}
