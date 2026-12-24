@@ -109,7 +109,11 @@ func TestInspectPDFA3Variants(t *testing.T) {
 	if _, err := InspectPDFA3(buildSyntheticPDFA3(t, false, true, false)); err == nil {
 		t.Errorf("expected missing embedded XML error")
 	}
-	badConf := bytes.ReplaceAll(buildSyntheticPDFA3(t, false, true, true), []byte(`pdfaid:conformance="B"`), []byte(`pdfaid:conformance="A"`))
+	confA := bytes.ReplaceAll(buildSyntheticPDFA3(t, false, true, true), []byte(`pdfaid:conformance="B"`), []byte(`pdfaid:conformance="A"`))
+	if repA, err := InspectPDFA3(confA); err != nil || repA.PDFAConformance != "A" {
+		t.Errorf("expected pdfaid:conformance=A to be valid, got err=%v rep=%+v", err, repA)
+	}
+	badConf := bytes.ReplaceAll(buildSyntheticPDFA3(t, false, true, true), []byte(`pdfaid:conformance="B"`), []byte(`pdfaid:conformance="X"`))
 	if _, err := InspectPDFA3(badConf); err == nil {
 		t.Errorf("expected invalid conformance error")
 	}
@@ -176,8 +180,12 @@ func TestClientRetryErrorsAndAllMethods(t *testing.T) {
 	if code, err := c.CheckStatus(ctx, http.MethodGet, "/statusz"); err != nil || code != http.StatusForbidden {
 		t.Fatalf("CheckStatus failed: code=%d err=%v", code, err)
 	}
+	diffStart := time.Now()
 	if diff, err := c.SandboxDiff(ctx, "xrechnung-3.0", []byte(`{"id":"in_1"}`)); err != nil || !diff.KoSITAcceptable || diffHits.Load() != 2 {
 		t.Fatalf("SandboxDiff with 429 retry failed: err=%v hits=%d", err, diffHits.Load())
+	}
+	if elapsed := time.Since(diffStart); elapsed < 900*time.Millisecond {
+		t.Fatalf("expected Retry-After: 1 to be honored as floor (not clamped down to 5ms), waited %v", elapsed)
 	}
 	if rnd, err := c.SandboxRender(ctx, "zugferd-2.5", []byte(`{"id":"in_1"}`)); err != nil || !rnd.Watermarked {
 		t.Fatalf("SandboxRender failed: err=%v", err)
@@ -258,6 +266,9 @@ func TestManifestValidationAndDiffHelpers(t *testing.T) {
 		t.Errorf("expected invalid json error")
 	}
 	_ = os.MkdirAll(filepath.Join(tmp, "expected"), 0o755)
+	if err := ValidateManifest(tmp, &Manifest{Cases: []TestCase{{ID: "missingxml", InputFile: "inputs/ok.json", ExpectedAcceptable: true, Profiles: []string{"xrechnung-3.0"}}}}); err == nil {
+		t.Errorf("expected missing golden xml error")
+	}
 	_ = os.WriteFile(filepath.Join(tmp, "expected/badxml.xrechnung-3.0.xml"), []byte(`<bad`), 0o644)
 	if err := ValidateManifest(tmp, &Manifest{Cases: []TestCase{{ID: "badxml", InputFile: "inputs/ok.json", ExpectedAcceptable: true, Profiles: []string{"xrechnung-3.0"}}}}); err == nil {
 		t.Errorf("expected invalid golden xml error")

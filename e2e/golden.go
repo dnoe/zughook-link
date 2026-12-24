@@ -90,9 +90,6 @@ func ValidateManifest(baseDir string, m *Manifest) error {
 				gp := GoldenPath(baseDir, tc.ID, prof)
 				xmlRaw, err := os.ReadFile(gp)
 				if err != nil {
-					if os.IsNotExist(err) {
-						continue
-					}
 					return fmt.Errorf("case %s golden %s: %w", tc.ID, gp, err)
 				}
 				var v any

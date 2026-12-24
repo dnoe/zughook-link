@@ -90,8 +90,8 @@ func InspectPDFA3(pdfBytes []byte) (*PDFA3Report, error) {
 	if !rep.PDFAPart3 {
 		return rep, fmt.Errorf("XMP missing pdfaid:part=3")
 	}
-	if rep.PDFAConformance != "B" && rep.PDFAConformance != "U" {
-		return rep, fmt.Errorf("unexpected pdfaid:conformance %q (want B or U)", rep.PDFAConformance)
+	if rep.PDFAConformance != "A" && rep.PDFAConformance != "B" && rep.PDFAConformance != "U" {
+		return rep, fmt.Errorf("unexpected pdfaid:conformance %q (want A, B, or U)", rep.PDFAConformance)
 	}
 	if !rep.HasFacturXXMPName || !rep.HasConformanceXMP {
 		return rep, fmt.Errorf("XMP missing Factur-X DocumentFileName or EN 16931 ConformanceLevel")

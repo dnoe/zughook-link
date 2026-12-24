@@ -11,6 +11,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -166,8 +167,8 @@ type VerifyXMLResponse struct {
 type Client struct {
 	cfg         Config
 	httpClient  *http.Client
-	diffCalls   int
-	renderCalls int
+	diffCalls   atomic.Int64
+	renderCalls atomic.Int64
 }
 
 // NewClient constructs an E2E HTTP client from Config.
@@ -217,14 +218,18 @@ func (c *Client) doWithRetry(ctx context.Context, method, fullURL, contentType, 
 			return resp.StatusCode, nil, readErr
 		}
 		if resp.StatusCode == http.StatusTooManyRequests && attempt < maxAttempts-1 {
+			const maxRetryAfter = 30 * time.Second
 			wait := default429Wait
 			if ra := strings.TrimSpace(resp.Header.Get("Retry-After")); ra != "" {
 				if sec, convErr := strconv.Atoi(ra); convErr == nil && sec > 0 {
-					wait = time.Duration(sec) * time.Second
+					raWait := time.Duration(sec) * time.Second
+					if raWait > wait {
+						wait = raWait
+					}
 				}
 			}
-			if c.cfg.RetryDelay > 0 && wait > c.cfg.RetryDelay {
-				wait = c.cfg.RetryDelay
+			if wait > maxRetryAfter {
+				wait = maxRetryAfter
 			}
 			select {
 			case <-ctx.Done():
@@ -288,8 +293,8 @@ func (c *Client) CheckStatus(ctx context.Context, method, path string) (int, err
 
 // SandboxDiff posts a Stripe invoice JSON object to POST /v1/sandbox/diff.
 func (c *Client) SandboxDiff(ctx context.Context, profile string, invoiceJSON []byte) (*DiffResponse, error) {
-	c.diffCalls++
-	if c.cfg.PaceDiff > 0 && c.diffCalls > 18 {
+	calls := c.diffCalls.Add(1)
+	if c.cfg.PaceDiff > 0 && calls > 18 {
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
@@ -322,8 +327,8 @@ func (c *Client) SandboxDiff(ctx context.Context, profile string, invoiceJSON []
 
 // SandboxRender posts a Stripe invoice JSON object to POST /v1/sandbox/render.
 func (c *Client) SandboxRender(ctx context.Context, profile string, invoiceJSON []byte) (*RenderResponse, error) {
-	c.renderCalls++
-	if c.cfg.PaceRender > 0 && c.renderCalls > 4 {
+	calls := c.renderCalls.Add(1)
+	if c.cfg.PaceRender > 0 && calls > 4 {
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
