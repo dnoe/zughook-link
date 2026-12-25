@@ -47,6 +47,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return cmdPreview(args[1:], stdin, stdout, stderr)
 	case "datev":
 		return cmdDATEV(args[1:], stdin, stdout, stderr)
+	case "mcp":
+		return cmdMCP(stdin, stdout, stderr)
 	case "version", "--version", "-v":
 		fmt.Fprintf(stdout, "zughook-link %s (%s)\n", version, commit)
 		return 0
@@ -69,6 +71,7 @@ Usage:
   zughook-link tag --customer <cus_xxx> [--buyer-ref <leitweg_or_po>] [--vat-id <DE...>]
   zughook-link preview <invoice.json | in_xxx | -> [--profile zugferd-2.5|xrechnung-3.0|xrechnung-3.0-cii|factur-x-1.09|peppol-be|factur-x-pdp|ksef-fa3|fatturapa-1.2] [--provider stripe|paddle|chargebee|shopify|xero|quickbooks] [--scrub] [--api-key <zh_live_...>] [--api-url <url>] [-o <dir>]
   zughook-link datev <invoice.json | invoice.xml | -> [--provider stripe] [--chart SKR03|SKR04] [--direction outbound|inbound] [--consultant-no 10001] [--client-no 20001] [--debtor-account 10000] [--api-key <zh_live_...>] [--api-url <url>] [-o <dir>]
+  zughook-link mcp
   zughook-link version`)
 }
 

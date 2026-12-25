@@ -145,3 +145,26 @@ Verifies `/healthz`, `/v1/profiles`, unauthenticated `/statusz`/`/varz`/`/v1/ren
 ## Legal Notice
 
 *ZUGFeRD® is a registered trademark of the Forum elektronische Rechnung Deutschland (FeRD). XRechnung and the KoSIT Validator are standards/tools maintained by KoSIT (Koordinierungsstelle für IT-Standards). zughook-link is an independent open-source utility and is not affiliated with Stripe, Inc., FeRD, or KoSIT.*
+
+## MCP Server (stdio) & GitHub Action
+
+Run `zughook-link` offline as a JSON-RPC 2.0 stdio MCP server (`zughook_check`, `zughook_scrub`, `zughook_datev`):
+
+```json
+{
+  "mcpServers": {
+    "zughook-link": {
+      "command": "zughook-link",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+Or validate Stripe invoice JSON fixtures in CI with the composite GitHub Action:
+
+```yaml
+- uses: dnoe/zughook-link@main
+  with:
+    files: "testdata/*.json"
+```
