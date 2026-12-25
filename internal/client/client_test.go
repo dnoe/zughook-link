@@ -154,3 +154,43 @@ func TestRenderValidationErrorAndBoundedRead(t *testing.T) {
 		t.Fatalf("expected bounded limit error, got %v", err)
 	}
 }
+
+func TestRenderWithProviderAndExportDATEV(t *testing.T) {
+	var seenPath, seenAuth, seenBody string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenPath = r.URL.Path
+		seenAuth = r.Header.Get("Authorization")
+		raw, _ := io.ReadAll(r.Body)
+		seenBody = string(raw)
+		if r.URL.Path == "/v1/sandbox/datev" || r.URL.Path == "/v1/export/datev" {
+			_, _ = w.Write([]byte(`{"chart":"SKR04","direction":"outbound","csv_filename":"EXTF_SKR04.csv","csv":"\"EXTF\";700","document_xml":"<archive/>","ledger_xml":"<LedgerImport/>","row_count":1,"invoice_number":"INV-1","currency":"EUR","grand_total":"119.00"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"profile":"peppol-be","filename":"peppol-bis3-be.xml","content_type":"application/xml","document_b64":"PEludm9pY2UvPg==","kosit_status":"ACCEPT","kosit_acceptable":true}`))
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL, "")
+	if _, err := c.RenderWithProvider(context.Background(), "peppol-be", "paddle", []byte(`{"event_type":"transaction.completed"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if seenPath != "/v1/sandbox/render" || !strings.Contains(seenBody, `"provider":"paddle"`) {
+		t.Fatalf("unexpected RenderWithProvider request: path=%q body=%s", seenPath, seenBody)
+	}
+
+	if _, err := c.ExportDATEV(context.Background(), DATEVRequest{Chart: "SKR04", Invoice: json.RawMessage(`{"id":"in_1"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if seenPath != "/v1/sandbox/datev" || seenAuth != "" {
+		t.Fatalf("unexpected sandbox datev request: path=%q auth=%q", seenPath, seenAuth)
+	}
+
+	cLive := New(srv.URL, "zh_live_test")
+	resp, err := cLive.ExportDATEV(context.Background(), DATEVRequest{XML: "<Invoice/>", Direction: "inbound"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if seenPath != "/v1/export/datev" || seenAuth != "Bearer zh_live_test" || resp.CSVFilename != "EXTF_SKR04.csv" {
+		t.Fatalf("unexpected live datev result: path=%q auth=%q resp=%+v", seenPath, seenAuth, resp)
+	}
+}

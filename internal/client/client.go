@@ -147,6 +147,12 @@ func New(baseURL, apiKey string) *Client {
 
 // Render submits a Stripe invoice JSON payload for official KoSIT validation and ZUGFeRD/XRechnung generation.
 func (c *Client) Render(ctx context.Context, profile string, invoiceJSON []byte) (*RenderResponse, error) {
+	return c.RenderWithProvider(ctx, profile, "", invoiceJSON)
+}
+
+// RenderWithProvider submits a billing provider invoice JSON payload (stripe, paddle, chargebee,
+// shopify, xero, quickbooks) for validation and EN 16931 / EU mandate generation.
+func (c *Client) RenderWithProvider(ctx context.Context, profile, provider string, invoiceJSON []byte) (*RenderResponse, error) {
 	if err := validateBaseURL(c.BaseURL); err != nil {
 		return nil, err
 	}
@@ -155,12 +161,18 @@ func (c *Client) Render(ctx context.Context, profile string, invoiceJSON []byte)
 		path = "/v1/render"
 	}
 
+	prov := strings.ToLower(strings.TrimSpace(provider))
+	if prov == "stripe" {
+		prov = ""
+	}
 	reqBody, err := json.Marshal(struct {
-		Profile string          `json:"profile"`
-		Invoice json.RawMessage `json:"invoice"`
+		Profile  string          `json:"profile"`
+		Provider string          `json:"provider,omitempty"`
+		Invoice  json.RawMessage `json:"invoice"`
 	}{
-		Profile: profile,
-		Invoice: json.RawMessage(invoiceJSON),
+		Profile:  profile,
+		Provider: prov,
+		Invoice:  json.RawMessage(invoiceJSON),
 	})
 	if err != nil {
 		return nil, err
@@ -213,6 +225,78 @@ func (c *Client) Render(ctx context.Context, profile string, invoiceJSON []byte)
 	var out RenderResponse
 	if err := json.Unmarshal(raw, &out); err != nil {
 		return nil, fmt.Errorf("decode render response: %w", err)
+	}
+	return &out, nil
+}
+
+// DATEVRequest configures a DATEV EXTF v700 / XML-Schnittstelle online v6.0 export request.
+type DATEVRequest struct {
+	Provider      string          `json:"provider,omitempty"`
+	Invoice       json.RawMessage `json:"invoice,omitempty"`
+	XML           string          `json:"xml,omitempty"`
+	Chart         string          `json:"chart,omitempty"`
+	ConsultantNo  string          `json:"consultant_no,omitempty"`
+	ClientNo      string          `json:"client_no,omitempty"`
+	DebtorAccount string          `json:"debtor_account,omitempty"`
+	Direction     string          `json:"direction,omitempty"`
+	Filename      string          `json:"filename,omitempty"`
+}
+
+// DATEVResponse holds the exported DATEV EXTF CSV and XML-Schnittstelle online v6.0 files.
+type DATEVResponse struct {
+	Chart         string `json:"chart"`
+	Direction     string `json:"direction"`
+	CSVFilename   string `json:"csv_filename"`
+	CSV           string `json:"csv"`
+	DocumentXML   string `json:"document_xml"`
+	LedgerXML     string `json:"ledger_xml"`
+	RowCount      int    `json:"row_count"`
+	InvoiceNumber string `json:"invoice_number"`
+	Currency      string `json:"currency"`
+	GrandTotal    string `json:"grand_total"`
+}
+
+// ExportDATEV posts an invoice JSON or EN 16931 XML payload to /v1/sandbox/datev or /v1/export/datev.
+func (c *Client) ExportDATEV(ctx context.Context, reqPayload DATEVRequest) (*DATEVResponse, error) {
+	if err := validateBaseURL(c.BaseURL); err != nil {
+		return nil, err
+	}
+	path := "/v1/sandbox/datev"
+	if c.APIKey != "" {
+		path = "/v1/export/datev"
+	}
+	reqBody, err := json.Marshal(reqPayload)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+path, bytes.NewReader(reqBody))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if c.APIKey != "" {
+		req.Header.Set("Authorization", "Bearer "+c.APIKey)
+	}
+	hc := c.HTTPClient
+	if hc == nil {
+		hc = defaultHTTPClient
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("request %s%s: %w", c.BaseURL, path, err)
+	}
+	defer resp.Body.Close()
+
+	raw, err := readBounded(resp.Body, maxResponseBodyBytes)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("zughook api %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+	}
+	var out DATEVResponse
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, fmt.Errorf("decode datev response: %w", err)
 	}
 	return &out, nil
 }

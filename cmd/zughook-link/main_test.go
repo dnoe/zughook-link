@@ -393,3 +393,63 @@ func TestReorderFlagsHandlesTerminatorAndHelp(t *testing.T) {
 		t.Fatalf("-- terminator reorder mismatch: got %v want %v", got, want)
 	}
 }
+
+func TestCmdPreviewProviderAndDATEV(t *testing.T) {
+	var seenPath, seenBody string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenPath = r.URL.Path
+		var buf bytes.Buffer
+		_, _ = buf.ReadFrom(r.Body)
+		seenBody = buf.String()
+		if r.URL.Path == "/v1/sandbox/datev" {
+			_, _ = w.Write([]byte(`{"chart":"SKR04","direction":"outbound","csv_filename":"EXTF_SKR04_1.csv","csv":"\"EXTF\";700;21","document_xml":"<archive/>","ledger_xml":"<LedgerImport/>","row_count":1,"invoice_number":"INV-1","currency":"EUR","grand_total":"121.00"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"profile":"peppol-be","filename":"peppol-bis3-be.xml","content_type":"application/xml","document_b64":"` + base64.StdEncoding.EncodeToString([]byte("<Invoice/>")) + `","kosit_status":"ACCEPT","kosit_acceptable":true,"kosit_report_html":"<div/>"}`))
+	}))
+	defer srv.Close()
+
+	// preview --provider paddle --profile peppol-be
+	dir := t.TempDir()
+	var out, errBuf bytes.Buffer
+	if code := run([]string{"preview", "-", "--provider", "paddle", "--profile", "peppol-be", "--api-url", srv.URL, "-o", dir}, strings.NewReader(`{"event_type":"transaction.completed"}`), &out, &errBuf); code != 0 {
+		t.Fatalf("preview paddle failed (%d): %s", code, errBuf.String())
+	}
+	if seenPath != "/v1/sandbox/render" || !strings.Contains(seenBody, `"provider":"paddle"`) {
+		t.Fatalf("expected provider=paddle on /v1/sandbox/render, got path=%q body=%s", seenPath, seenBody)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "peppol-bis3-be.xml")); err != nil {
+		t.Fatalf("expected peppol-bis3-be.xml: %v", err)
+	}
+
+	// datev JSON input
+	datevDir := t.TempDir()
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"datev", "-", "--provider", "paddle", "--chart", "SKR04", "--api-url", srv.URL, "-o", datevDir}, strings.NewReader(`{"event_type":"transaction.completed"}`), &out, &errBuf); code != 0 {
+		t.Fatalf("datev JSON failed (%d): %s", code, errBuf.String())
+	}
+	if seenPath != "/v1/sandbox/datev" || !strings.Contains(seenBody, `"provider":"paddle"`) || !strings.Contains(seenBody, `"chart":"SKR04"`) {
+		t.Fatalf("unexpected datev JSON request: path=%q body=%s", seenPath, seenBody)
+	}
+	for _, fn := range []string{"EXTF_SKR04_1.csv", "document.xml", "ledger.xml"} {
+		if _, err := os.Stat(filepath.Join(datevDir, fn)); err != nil {
+			t.Fatalf("expected %s: %v", fn, err)
+		}
+	}
+
+	// datev XML input
+	xmlDir := t.TempDir()
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"datev", "-", "--direction", "inbound", "--api-url", srv.URL, "-o", xmlDir}, strings.NewReader(`<Invoice/>`), &out, &errBuf); code != 0 {
+		t.Fatalf("datev XML failed (%d): %s", code, errBuf.String())
+	}
+	var gotReq map[string]any
+	if err := json.Unmarshal([]byte(seenBody), &gotReq); err != nil {
+		t.Fatalf("invalid datev XML request JSON: %v (%s)", err, seenBody)
+	}
+	if gotReq["xml"] != "<Invoice/>" || gotReq["direction"] != "inbound" {
+		t.Fatalf("unexpected datev XML request: %+v", gotReq)
+	}
+}

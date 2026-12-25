@@ -63,16 +63,26 @@ STRIPE_API_KEY=sk_live_... zughook-link tag \
   --vat-id DE123456789
 ```
 
-### 4. `preview` — Render Official KoSIT-Validated ZUGFeRD / XRechnung Output
+### 4. `preview` — Render Official KoSIT-Validated ZUGFeRD / XRechnung / EU Mandate Output
 
-Scrubs PII locally when `--scrub` is set and sends the invoice to `https://api.zughook.dev` (override with `--api-url` or `ZUGHOOK_API_URL`) to generate `out.pdf` (ZUGFeRD 2.5.2 PDF/A-3b) or `out.xml` (XRechnung 3.0.2) plus `kosit-report.html`.
+Scrubs PII locally when `--scrub` is set and sends the invoice (supporting `--provider stripe|paddle|chargebee|shopify|xero|quickbooks`) to `https://api.zughook.dev` (override with `--api-url` or `ZUGHOOK_API_URL`) to generate `out.pdf` (ZUGFeRD 2.5.2 / Factur-X 1.09 / `factur-x-pdp` PDF/A-3b) or `out.xml` (XRechnung 3.0.2, `peppol-be`, `ksef-fa3`, `fatturapa-1.2`) plus `kosit-report.html`.
 
 ```bash
 zughook-link preview testdata/stripe_br_co_15_drift.json --scrub --profile zugferd-2.5
 zughook-link preview testdata/stripe_br_co_15_drift.json --scrub --profile xrechnung-3.0
+zughook-link preview paddle_txn.json --provider paddle --profile peppol-be
 ```
 
 Without `--api-key`, `preview` hits the rate-limited `/v1/sandbox/render` endpoint (watermarked `"SANDBOX — ZUGHOOK.DEV — NOT VALID FOR TAX RETENTION"`).
+
+### 5. `datev` — Export DATEV EXTF v700 CSV & XML-Schnittstelle Online v6.0
+
+Generates zero-float `EXTF_Buchungsstapel_*.csv`, `document.xml`, and `ledger.xml` from either billing provider JSON or EN 16931 UBL/CII XML (`SKR03` or `SKR04`).
+
+```bash
+zughook-link datev testdata/stripe_br_co_15_drift.json --chart SKR04 -o ./datev-out
+zughook-link datev supplier_invoice.xml --direction inbound --chart SKR03 -o ./datev-out
+```
 
 ## Canonical Stripe Metadata Contract
 

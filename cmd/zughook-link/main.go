@@ -45,6 +45,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return cmdTag(args[1:], stdout, stderr)
 	case "preview":
 		return cmdPreview(args[1:], stdin, stdout, stderr)
+	case "datev":
+		return cmdDATEV(args[1:], stdin, stdout, stderr)
 	case "version", "--version", "-v":
 		fmt.Fprintf(stdout, "zughook-link %s (%s)\n", version, commit)
 		return 0
@@ -65,7 +67,8 @@ Usage:
   zughook-link check <invoice.json | in_xxx | -> [--json]
   zughook-link scrub <invoice.json | -> [-o <scrubbed.json>]
   zughook-link tag --customer <cus_xxx> [--buyer-ref <leitweg_or_po>] [--vat-id <DE...>]
-  zughook-link preview <invoice.json | in_xxx | -> [--profile zugferd-2.5|xrechnung-3.0|xrechnung-3.0-cii|factur-x-1.09] [--scrub] [--api-key <zh_live_...>] [--api-url <url>] [-o <dir>]
+  zughook-link preview <invoice.json | in_xxx | -> [--profile zugferd-2.5|xrechnung-3.0|xrechnung-3.0-cii|factur-x-1.09|peppol-be|factur-x-pdp|ksef-fa3|fatturapa-1.2] [--provider stripe|paddle|chargebee|shopify|xero|quickbooks] [--scrub] [--api-key <zh_live_...>] [--api-url <url>] [-o <dir>]
+  zughook-link datev <invoice.json | invoice.xml | -> [--provider stripe] [--chart SKR03|SKR04] [--direction outbound|inbound] [--consultant-no 10001] [--client-no 20001] [--debtor-account 10000] [--api-key <zh_live_...>] [--api-url <url>] [-o <dir>]
   zughook-link version`)
 }
 
@@ -292,7 +295,8 @@ func cmdTag(args []string, stdout, stderr io.Writer) int {
 func cmdPreview(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("preview", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	profile := fs.String("profile", "zugferd-2.5", "output profile: zugferd-2.5 | xrechnung-3.0 | xrechnung-3.0-cii | factur-x-1.09")
+	profile := fs.String("profile", "zugferd-2.5", "output profile: zugferd-2.5 | xrechnung-3.0 | xrechnung-3.0-cii | factur-x-1.09 | peppol-be | factur-x-pdp | ksef-fa3 | fatturapa-1.2")
+	provider := fs.String("provider", "stripe", "billing provider: stripe | paddle | chargebee | shopify | xero | quickbooks")
 	doScrub := fs.Bool("scrub", false, "scrub customer PII locally before sending to API")
 	apiKey := fs.String("api-key", strings.TrimSpace(os.Getenv("ZUGHOOK_API_KEY")), "zughook API key (zh_live_...)")
 	apiURL := fs.String("api-url", strings.TrimSpace(os.Getenv("ZUGHOOK_API_URL")), "zughook API base URL")
@@ -308,7 +312,7 @@ func cmdPreview(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 1
 	}
 	if fs.NArg() != 1 {
-		fmt.Fprintln(stderr, "usage: zughook-link preview <invoice.json | in_xxx | -> [--profile zugferd-2.5|xrechnung-3.0|xrechnung-3.0-cii|factur-x-1.09] [--scrub] [--api-key <zh_live_...>]")
+		fmt.Fprintln(stderr, "usage: zughook-link preview <invoice.json | in_xxx | -> [--profile zugferd-2.5|xrechnung-3.0|xrechnung-3.0-cii|factur-x-1.09|peppol-be|factur-x-pdp|ksef-fa3|fatturapa-1.2] [--provider stripe|paddle|chargebee|shopify|xero|quickbooks] [--scrub] [--api-key <zh_live_...>]")
 		return 1
 	}
 
@@ -328,7 +332,7 @@ func cmdPreview(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	c := client.New(*apiURL, *apiKey)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	resp, err := c.Render(ctx, *profile, raw)
+	resp, err := c.RenderWithProvider(ctx, *profile, *provider, raw)
 	if err != nil {
 		var valErr *client.ValidationError
 		if errors.As(err, &valErr) {
@@ -382,6 +386,89 @@ func cmdPreview(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if !resp.KoSITAcceptable {
 		return 2
 	}
+	return 0
+}
+
+func cmdDATEV(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("datev", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	provider := fs.String("provider", "stripe", "billing provider for JSON input: stripe | paddle | chargebee | shopify | xero | quickbooks")
+	chart := fs.String("chart", "SKR03", "DATEV chart of accounts: SKR03 | SKR04")
+	direction := fs.String("direction", "outbound", "ledger direction: outbound | inbound")
+	consultantNo := fs.String("consultant-no", "10001", "DATEV Beraternummer")
+	clientNo := fs.String("client-no", "20001", "DATEV Mandantennummer")
+	debtorAccount := fs.String("debtor-account", "", "DATEV counter account (default 10000 outbound / 70000 inbound)")
+	apiKey := fs.String("api-key", strings.TrimSpace(os.Getenv("ZUGHOOK_API_KEY")), "zughook API key (zh_live_...)")
+	apiURL := fs.String("api-url", strings.TrimSpace(os.Getenv("ZUGHOOK_API_URL")), "zughook API base URL")
+	outDir := fs.String("o", ".", "output directory for DATEV artifacts")
+	if err := fs.Parse(reorderFlags(args)); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			fs.SetOutput(stdout)
+			fs.Usage()
+			return 0
+		}
+		return 1
+	}
+	if fs.NArg() != 1 {
+		fmt.Fprintln(stderr, "usage: zughook-link datev <invoice.json | invoice.xml | -> [--provider stripe] [--chart SKR03|SKR04] [--direction outbound|inbound] [-o <dir>]")
+		return 1
+	}
+	raw, err := readInput(fs.Arg(0), stdin)
+	if err != nil {
+		fmt.Fprintf(stderr, "error reading input: %v\n", err)
+		return 1
+	}
+	trimmed := strings.TrimSpace(string(raw))
+	req := client.DATEVRequest{
+		Chart:         *chart,
+		ConsultantNo:  *consultantNo,
+		ClientNo:      *clientNo,
+		DebtorAccount: *debtorAccount,
+		Direction:     *direction,
+	}
+	if strings.HasPrefix(trimmed, "<") {
+		req.XML = trimmed
+		if fs.Arg(0) != "-" {
+			req.Filename = filepath.Base(fs.Arg(0))
+		}
+	} else {
+		prov := strings.ToLower(strings.TrimSpace(*provider))
+		if prov != "" && prov != "stripe" {
+			req.Provider = prov
+		}
+		req.Invoice = json.RawMessage(raw)
+	}
+
+	c := client.New(*apiURL, *apiKey)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	resp, err := c.ExportDATEV(ctx, req)
+	if err != nil {
+		fmt.Fprintf(stderr, "datev export failed: %v\n", err)
+		return 1
+	}
+	if err := os.MkdirAll(*outDir, 0700); err != nil {
+		fmt.Fprintf(stderr, "error creating output directory: %v\n", err)
+		return 1
+	}
+	csvName := sanitizeOutputFilename(resp.CSVFilename, "text/csv")
+	csvPath := filepath.Join(*outDir, csvName)
+	docPath := filepath.Join(*outDir, "document.xml")
+	ledPath := filepath.Join(*outDir, "ledger.xml")
+	if err := os.WriteFile(csvPath, []byte(resp.CSV), 0600); err != nil {
+		fmt.Fprintf(stderr, "error writing %s: %v\n", csvPath, err)
+		return 1
+	}
+	if err := os.WriteFile(docPath, []byte(resp.DocumentXML), 0600); err != nil {
+		fmt.Fprintf(stderr, "error writing %s: %v\n", docPath, err)
+		return 1
+	}
+	if err := os.WriteFile(ledPath, []byte(resp.LedgerXML), 0600); err != nil {
+		fmt.Fprintf(stderr, "error writing %s: %v\n", ledPath, err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "DATEV Export: %s (%s, %d rows, %s %s) | Saved: %s, %s, %s\n",
+		resp.InvoiceNumber, resp.Chart, resp.RowCount, resp.GrandTotal, resp.Currency, csvPath, docPath, ledPath)
 	return 0
 }
 
