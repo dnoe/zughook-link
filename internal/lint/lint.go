@@ -575,7 +575,7 @@ func normalizeStripeInvoice(inv *StripeInvoice) {
 			}
 			l.Price = p
 		}
-		if l.AmountExTax == nil && len(l.Taxes) > 0 && len(l.Discounts) == 0 {
+		if l.AmountExTax == nil && len(l.Taxes) > 0 && len(l.Discounts) == 0 && len(inv.TotalDiscountAmounts) == 0 {
 			allIncl := true
 			hasNonZeroTax := false
 			var lineTaxSum int64

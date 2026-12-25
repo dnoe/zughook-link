@@ -527,3 +527,55 @@ func TestEmptyTaxesSliceNoPanic(t *testing.T) {
 		t.Fatalf("CheckJSON panicked or failed on empty taxes slice: %v", err)
 	}
 }
+
+func TestBasilInclusiveInvoiceLevelDiscountNoDoubleDeduction(t *testing.T) {
+	raw := []byte(`{
+		"id": "in_basil_incl_disc",
+		"number": "INV-BASIL-DISC",
+		"currency": "eur",
+		"created": 1775001600,
+		"period_end": 1777593600,
+		"paid": true,
+		"subtotal": 11900,
+		"total_discount_amounts": [{"amount": 5950}],
+		"total_taxes": [{
+			"amount": 950,
+			"taxable_amount": 5000,
+			"tax_behavior": "inclusive",
+			"tax_rate_details": {"tax_rate": "txr_de19"}
+		}],
+		"total": 5950,
+		"customer_name": "Buyer GmbH",
+		"customer_email": "ap@buyer.de",
+		"customer_address": {"line1": "Ring 1", "city": "Berlin", "postal_code": "10115", "country": "DE"},
+		"metadata": {"zh_buyer_ref": "PO-BASIL-DISC"},
+		"lines": {
+			"data": [{
+				"id": "il_1",
+				"description": "Pro Plan",
+				"amount": 11900,
+				"quantity": 1,
+				"pricing": {"unit_amount_decimal": "11900"},
+				"taxes": [{
+					"amount": 950,
+					"taxable_amount": 5000,
+					"tax_behavior": "inclusive",
+					"tax_rate_details": {"tax_rate": "txr_de19"}
+				}],
+				"tax_amounts": [{
+					"amount": 950,
+					"inclusive": true,
+					"taxable_amount": 5000,
+					"tax_rate": {"id": "txr_de19", "percentage": 19}
+				}]
+			}]
+		}
+	}`)
+	rep, err := CheckJSON(raw)
+	if err != nil {
+		t.Fatalf("CheckJSON failed: %v", err)
+	}
+	if hasRule(rep, "BR-CO-16-DRIFT") || hasRule(rep, "BR-CO-15") {
+		t.Fatalf("unexpected BR-CO-15/BR-CO-16-DRIFT on Basil inclusive invoice-level discount: %+v", rep.Findings)
+	}
+}
