@@ -403,6 +403,8 @@ func cmdDATEV(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	debtorAccount := fs.String("debtor-account", "", "DATEV counter account (default 10000 outbound / 70000 inbound)")
 	apiKey := fs.String("api-key", strings.TrimSpace(os.Getenv("ZUGHOOK_API_KEY")), "zughook API key (zh_live_...)")
 	apiURL := fs.String("api-url", strings.TrimSpace(os.Getenv("ZUGHOOK_API_URL")), "zughook API base URL")
+	scrubPII := fs.Bool("scrub", false, "scrub customer/seller PII before transmitting JSON to the API")
+	jsonOut := fs.Bool("json", false, "print DATEV EXTF CSV and XML outputs as JSON to stdout without writing files")
 	outDir := fs.String("o", ".", "output directory for DATEV artifacts")
 	if err := fs.Parse(reorderFlags(args)); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -413,7 +415,7 @@ func cmdDATEV(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 1
 	}
 	if fs.NArg() != 1 {
-		fmt.Fprintln(stderr, "usage: zughook-link datev <invoice.json | invoice.xml | -> [--provider stripe] [--chart SKR03|SKR04] [--direction outbound|inbound] [-o <dir>]")
+		fmt.Fprintln(stderr, "usage: zughook-link datev <invoice.json | invoice.xml | -> [--provider stripe] [--chart SKR03|SKR04] [--direction outbound|inbound] [--scrub] [--json] [-o <dir>]")
 		return 1
 	}
 	raw, err := readInput(fs.Arg(0), stdin)
@@ -435,6 +437,14 @@ func cmdDATEV(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			req.Filename = filepath.Base(fs.Arg(0))
 		}
 	} else {
+		if *scrubPII {
+			scrubbed, sErr := scrub.ScrubJSON(raw)
+			if sErr != nil {
+				fmt.Fprintf(stderr, "error scrubbing PII: %v\n", sErr)
+				return 1
+			}
+			raw = scrubbed
+		}
 		prov := strings.ToLower(strings.TrimSpace(*provider))
 		if prov != "" && prov != "stripe" {
 			req.Provider = prov
@@ -449,6 +459,15 @@ func cmdDATEV(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if err != nil {
 		fmt.Fprintf(stderr, "datev export failed: %v\n", err)
 		return 1
+	}
+	if *jsonOut {
+		enc := json.NewEncoder(stdout)
+		enc.SetEscapeHTML(false)
+		if err := enc.Encode(resp); err != nil {
+			fmt.Fprintf(stderr, "error encoding datev JSON: %v\n", err)
+			return 1
+		}
+		return 0
 	}
 	if err := os.MkdirAll(*outDir, 0700); err != nil {
 		fmt.Fprintf(stderr, "error creating output directory: %v\n", err)
